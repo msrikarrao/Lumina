@@ -1,0 +1,445 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from lumina.ast import (
+    AssignExpr,
+    BinaryExpr,
+    BlockStmt,
+    BreakStmt,
+    CallExpr,
+    ContinueStmt,
+    Expr,
+    ExprStmt,
+    ForStmt,
+    FunctionDecl,
+    IfStmt,
+    ImportDecl,
+    LiteralExpr,
+    MemberExpr,
+    NameExpr,
+    Parameter,
+    Program,
+    ReturnStmt,
+    Stmt,
+    TopLevel,
+    TypeRef,
+    UnaryExpr,
+    VarDecl,
+    WhileStmt,
+)
+from lumina.lexer import Lexer, Token, TokenType
+
+
+class ParseError(Exception):
+    def __init__(self, message: str, token: Token) -> None:
+        self.message = message
+        self.token = token
+        where = "end of file" if token.type is TokenType.EOF else repr(token.lexeme)
+        super().__init__(f"{token.line}:{token.column}: {message} at {where}")
+
+
+class TokenStream:
+    def __init__(self, tokens: list[Token]) -> None:
+        self.tokens = tokens
+        self.current = 0
+
+    def peek(self) -> Token:
+        return self.tokens[self.current]
+
+    def previous(self) -> Token:
+        return self.tokens[self.current - 1]
+
+    def advance(self) -> Token:
+        if not self.is_at_end():
+            self.current += 1
+        return self.previous()
+
+    def is_at_end(self) -> bool:
+        return self.peek().type is TokenType.EOF
+
+    def check(self, *types: TokenType) -> bool:
+        return self.peek().type in types
+
+    def match(self, *types: TokenType) -> bool:
+        if self.check(*types):
+            self.advance()
+            return True
+        return False
+
+    def consume(self, token_type: TokenType, message: str) -> Token:
+        if self.check(token_type):
+            return self.advance()
+        raise ParseError(message, self.peek())
+
+
+class Parser:
+    def __init__(self, tokens: list[Token]) -> None:
+        self.stream = TokenStream(tokens)
+
+    def parse(self) -> Program:
+        declarations: list[TopLevel] = []
+        seen_declaration = False
+        while not self.stream.is_at_end():
+            if self.stream.match(TokenType.IMPORT):
+                if seen_declaration:
+                    raise ParseError(
+                        "imports must appear before declarations",
+                        self.stream.previous(),
+                    )
+                declarations.append(self._import_declaration())
+            elif self.stream.match(TokenType.FN):
+                seen_declaration = True
+                declarations.append(self._function_declaration())
+            else:
+                seen_declaration = True
+                declarations.append(self._var_declaration())
+        if declarations:
+            return Program(
+                declarations,
+                line=declarations[0].line,
+                column=declarations[0].column,
+            )
+        return Program(declarations, line=1, column=1)
+
+    def _import_declaration(self) -> ImportDecl:
+        start = self.stream.previous()
+        if not self.stream.check(TokenType.IDENTIFIER, TokenType.TYPE_STRING):
+            raise ParseError("expected module name after 'import'", self.stream.peek())
+        module_name = self.stream.advance().lexeme
+        self.stream.consume(TokenType.SEMICOLON, "expected ';' after import")
+        return ImportDecl(module_name, line=start.line, column=start.column)
+
+    def _function_declaration(self) -> FunctionDecl:
+        start = self.stream.previous()
+        name = self.stream.consume(TokenType.IDENTIFIER, "expected function name").lexeme
+        self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after function name")
+        parameters: list[Parameter] = []
+        if not self.stream.check(TokenType.RIGHT_PAREN):
+            while True:
+                type_ref = self._type_ref()
+                param_name = self.stream.consume(
+                    TokenType.IDENTIFIER, "expected parameter name"
+                ).lexeme
+                parameters.append(
+                    Parameter(
+                        type_ref,
+                        param_name,
+                        line=type_ref.line,
+                        column=type_ref.column,
+                    )
+                )
+                if not self.stream.match(TokenType.COMMA):
+                    break
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after parameters")
+        self.stream.consume(TokenType.ARROW, "expected '->' before return type")
+        return_type = self._type_ref()
+        body = self._block()
+        return FunctionDecl(
+            name,
+            parameters,
+            return_type,
+            body,
+            line=start.line,
+            column=start.column,
+        )
+
+    def _type_ref(self) -> TypeRef:
+        if not self.stream.check(
+            TokenType.TYPE_INT,
+            TokenType.TYPE_FLOAT,
+            TokenType.TYPE_BOOL,
+            TokenType.TYPE_CHAR,
+            TokenType.TYPE_STRING,
+            TokenType.TYPE_VOID,
+        ):
+            raise ParseError("expected data type", self.stream.peek())
+        token = self.stream.advance()
+        return TypeRef(token.lexeme, line=token.line, column=token.column)
+
+    def _var_declaration(self, expect_semicolon: bool = True) -> VarDecl:
+        start = self.stream.peek()
+        is_const = self.stream.match(TokenType.CONST)
+        type_ref = self._type_ref()
+        name = self.stream.consume(TokenType.IDENTIFIER, "expected variable name").lexeme
+        initializer: Expr | None = None
+        if self.stream.match(TokenType.EQUAL):
+            initializer = self._expression()
+        if expect_semicolon:
+            self.stream.consume(TokenType.SEMICOLON, "expected ';' after declaration")
+        return VarDecl(
+            type_ref,
+            name,
+            initializer,
+            is_const,
+            line=start.line,
+            column=start.column,
+        )
+
+    def _statement(self) -> Stmt:
+        if self.stream.match(TokenType.LEFT_BRACE):
+            return self._block_after_open()
+        if self.stream.match(TokenType.IF):
+            return self._if_statement()
+        if self.stream.match(TokenType.WHILE):
+            return self._while_statement()
+        if self.stream.match(TokenType.FOR):
+            return self._for_statement()
+        if self.stream.match(TokenType.BREAK):
+            keyword = self.stream.previous()
+            self.stream.consume(TokenType.SEMICOLON, "expected ';' after break")
+            return BreakStmt(line=keyword.line, column=keyword.column)
+        if self.stream.match(TokenType.CONTINUE):
+            keyword = self.stream.previous()
+            self.stream.consume(TokenType.SEMICOLON, "expected ';' after continue")
+            return ContinueStmt(line=keyword.line, column=keyword.column)
+        if self.stream.match(TokenType.RETURN):
+            keyword = self.stream.previous()
+            value = None if self.stream.check(TokenType.SEMICOLON) else self._expression()
+            self.stream.consume(TokenType.SEMICOLON, "expected ';' after return")
+            return ReturnStmt(value, line=keyword.line, column=keyword.column)
+        if self._is_var_declaration():
+            return self._var_declaration()
+        expression = self._expression()
+        self.stream.consume(TokenType.SEMICOLON, "expected ';' after expression")
+        return ExprStmt(
+            expression, line=expression.line, column=expression.column
+        )
+
+    def _block(self) -> BlockStmt:
+        self.stream.consume(TokenType.LEFT_BRACE, "expected '{' before function body")
+        return self._block_after_open()
+
+    def _block_after_open(self) -> BlockStmt:
+        start = self.stream.previous()
+        statements: list[Stmt] = []
+        while not self.stream.check(TokenType.RIGHT_BRACE, TokenType.EOF):
+            statements.append(self._statement())
+        self.stream.consume(TokenType.RIGHT_BRACE, "expected '}' after block")
+        return BlockStmt(statements, line=start.line, column=start.column)
+
+    def _if_statement(self) -> IfStmt:
+        start = self.stream.previous()
+        self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after if")
+        condition = self._expression()
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after condition")
+        then_branch = self._statement()
+        else_branch = self._statement() if self.stream.match(TokenType.ELSE) else None
+        return IfStmt(
+            condition,
+            then_branch,
+            else_branch,
+            line=start.line,
+            column=start.column,
+        )
+
+    def _while_statement(self) -> WhileStmt:
+        start = self.stream.previous()
+        self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after while")
+        condition = self._expression()
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after condition")
+        return WhileStmt(
+            condition,
+            self._statement(),
+            line=start.line,
+            column=start.column,
+        )
+
+    def _for_statement(self) -> ForStmt:
+        start = self.stream.previous()
+        self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after for")
+        if self.stream.match(TokenType.SEMICOLON):
+            initializer: VarDecl | Expr | None = None
+        elif self._is_var_declaration():
+            initializer = self._var_declaration()
+        else:
+            initializer = self._expression()
+            self.stream.consume(
+                TokenType.SEMICOLON, "expected ';' after for-loop initializer"
+            )
+        condition = (
+            None
+            if self.stream.check(TokenType.SEMICOLON)
+            else self._expression()
+        )
+        self.stream.consume(
+            TokenType.SEMICOLON, "expected ';' after for-loop condition"
+        )
+        increment = (
+            None
+            if self.stream.check(TokenType.RIGHT_PAREN)
+            else self._expression()
+        )
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after for clauses")
+        return ForStmt(
+            initializer,
+            condition,
+            increment,
+            self._statement(),
+            line=start.line,
+            column=start.column,
+        )
+
+    def _is_var_declaration(self) -> bool:
+        if self.stream.check(TokenType.CONST):
+            return True
+        return self.stream.check(
+            TokenType.TYPE_INT,
+            TokenType.TYPE_FLOAT,
+            TokenType.TYPE_BOOL,
+            TokenType.TYPE_CHAR,
+            TokenType.TYPE_STRING,
+            TokenType.TYPE_VOID,
+        )
+
+    def _expression(self) -> Expr:
+        return self._assignment()
+
+    def _assignment(self) -> Expr:
+        expression = self._logical_or()
+        if self.stream.match(TokenType.EQUAL):
+            value = self._assignment()
+            return AssignExpr(
+                expression,
+                value,
+                line=expression.line,
+                column=expression.column,
+            )
+        return expression
+
+    def _logical_or(self) -> Expr:
+        return self._left_associative(self._logical_and, TokenType.OR_OR)
+
+    def _logical_and(self) -> Expr:
+        return self._left_associative(self._equality, TokenType.AND_AND)
+
+    def _equality(self) -> Expr:
+        return self._left_associative(
+            self._comparison, TokenType.EQUAL_EQUAL, TokenType.BANG_EQUAL
+        )
+
+    def _comparison(self) -> Expr:
+        return self._left_associative(
+            self._term,
+            TokenType.GREATER,
+            TokenType.GREATER_EQUAL,
+            TokenType.LESS,
+            TokenType.LESS_EQUAL,
+        )
+
+    def _term(self) -> Expr:
+        return self._left_associative(self._factor, TokenType.PLUS, TokenType.MINUS)
+
+    def _factor(self) -> Expr:
+        return self._left_associative(
+            self._unary, TokenType.STAR, TokenType.SLASH, TokenType.PERCENT
+        )
+
+    def _left_associative(
+        self, next_level: Callable[[], Expr], *operators: TokenType
+    ) -> Expr:
+        expression = next_level()
+        while self.stream.match(*operators):
+            operator_token = self.stream.previous()
+            operator = operator_token.lexeme
+            right = next_level()
+            expression = BinaryExpr(
+                expression,
+                operator,
+                right,
+                line=operator_token.line,
+                column=operator_token.column,
+            )
+        return expression
+
+    def _unary(self) -> Expr:
+        if self.stream.match(TokenType.BANG, TokenType.MINUS, TokenType.PLUS):
+            token = self.stream.previous()
+            return UnaryExpr(
+                token.lexeme,
+                self._unary(),
+                line=token.line,
+                column=token.column,
+            )
+        return self._call()
+
+    def _call(self) -> Expr:
+        expression = self._primary()
+        while True:
+            if self.stream.match(TokenType.DOT):
+                dot = self.stream.previous()
+                name = self.stream.consume(
+                    TokenType.IDENTIFIER, "expected member name after '.'"
+                )
+                expression = MemberExpr(
+                    expression,
+                    name.lexeme,
+                    line=dot.line,
+                    column=dot.column,
+                )
+            elif self.stream.match(TokenType.LEFT_PAREN):
+                arguments: list[Expr] = []
+                if not self.stream.check(TokenType.RIGHT_PAREN):
+                    while True:
+                        arguments.append(self._expression())
+                        if not self.stream.match(TokenType.COMMA):
+                            break
+                self.stream.consume(
+                    TokenType.RIGHT_PAREN, "expected ')' after arguments"
+                )
+                expression = CallExpr(
+                    expression,
+                    arguments,
+                    line=expression.line,
+                    column=expression.column,
+                )
+            else:
+                break
+        return expression
+
+    def _primary(self) -> Expr:
+        if self.stream.match(TokenType.FALSE):
+            token = self.stream.previous()
+            return LiteralExpr(
+                False, "bool", line=token.line, column=token.column
+            )
+        if self.stream.match(TokenType.TRUE):
+            token = self.stream.previous()
+            return LiteralExpr(True, "bool", line=token.line, column=token.column)
+        if self.stream.match(TokenType.NULL):
+            token = self.stream.previous()
+            return LiteralExpr(None, "null", line=token.line, column=token.column)
+        if self.stream.check(
+            TokenType.INT_LITERAL,
+            TokenType.FLOAT_LITERAL,
+            TokenType.STRING_LITERAL,
+            TokenType.CHAR_LITERAL,
+        ):
+            token = self.stream.advance()
+            literal_types = {
+                TokenType.INT_LITERAL: "int",
+                TokenType.FLOAT_LITERAL: "float",
+                TokenType.STRING_LITERAL: "string",
+                TokenType.CHAR_LITERAL: "char",
+            }
+            return LiteralExpr(
+                token.literal,
+                literal_types[token.type],
+                line=token.line,
+                column=token.column,
+            )
+        if self.stream.match(TokenType.IDENTIFIER):
+            token = self.stream.previous()
+            return NameExpr(token.lexeme, line=token.line, column=token.column)
+        if self.stream.match(TokenType.TYPE_STRING):
+            token = self.stream.previous()
+            return NameExpr("string", line=token.line, column=token.column)
+        if self.stream.match(TokenType.LEFT_PAREN):
+            expression = self._expression()
+            self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after expression")
+            return expression
+        raise ParseError("expected expression", self.stream.peek())
+
+
+def parse(source: str) -> Program:
+    return Parser(Lexer(source).scan_tokens()).parse()

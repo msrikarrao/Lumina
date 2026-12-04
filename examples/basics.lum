@@ -1,0 +1,15 @@
+fn main() -> void {
+    int answer = 6 * 7;
+    float ratio = 3.5 / 2.0;
+    char marker = 'L';
+    string label = "Lumina";
+    bool valid = answer == 42 && true;
+
+    if (valid) {
+        print(label);
+        print(marker);
+        print(ratio);
+    } else {
+        print("not ready");
+    }
+}

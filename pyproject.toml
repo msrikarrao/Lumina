@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lumina-language"
+version = "0.1.0"
+description = "A small procedural language with a bytecode compiler and stack VM"
+requires-python = ">=3.10"
+
+[project.scripts]
+lumina = "lumina.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["lumina*"]

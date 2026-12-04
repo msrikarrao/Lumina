@@ -1,0 +1,1 @@
+6:18: SEM001: type mismatch in argument 2 to 'add': expected int, got string

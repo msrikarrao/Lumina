@@ -1,0 +1,53 @@
+Program
+  declarations:
+    VarDecl
+      type_ref:
+        TypeRef
+          name: 'int'
+      name: 'result'
+      initializer:
+        BinaryExpr
+          left:
+            LiteralExpr
+              value: 1
+              type_name: 'int'
+          operator: '+'
+          right:
+            BinaryExpr
+              left:
+                LiteralExpr
+                  value: 2
+                  type_name: 'int'
+              operator: '*'
+              right:
+                LiteralExpr
+                  value: 3
+                  type_name: 'int'
+      is_const: False
+    VarDecl
+      type_ref:
+        TypeRef
+          name: 'bool'
+      name: 'ready'
+      initializer:
+        BinaryExpr
+          left:
+            LiteralExpr
+              value: False
+              type_name: 'bool'
+          operator: '||'
+          right:
+            BinaryExpr
+              left:
+                LiteralExpr
+                  value: True
+                  type_name: 'bool'
+              operator: '&&'
+              right:
+                UnaryExpr
+                  operator: '!'
+                  operand:
+                    LiteralExpr
+                      value: False
+                      type_name: 'bool'
+      is_const: False

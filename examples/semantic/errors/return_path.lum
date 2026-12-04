@@ -1,0 +1,5 @@
+fn choose(bool enabled) -> int {
+    if (enabled) {
+        return 1;
+    }
+}

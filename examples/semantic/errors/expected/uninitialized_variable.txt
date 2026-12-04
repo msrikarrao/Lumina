@@ -1,0 +1,1 @@
+3:11: SEM010: variable 'count' may be uninitialized

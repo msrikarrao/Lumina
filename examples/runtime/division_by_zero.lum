@@ -1,0 +1,3 @@
+fn main() -> void {
+    int quotient = 10 / 0;
+}

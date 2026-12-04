@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from typing import TypeAlias
+
+
+@dataclass(frozen=True, kw_only=True)
+class Node:
+    line: int | None = None
+    column: int | None = None
+
+
+@dataclass(frozen=True)
+class TypeRef(Node):
+    name: str
+
+
+@dataclass(frozen=True)
+class Parameter(Node):
+    type_ref: TypeRef
+    name: str
+
+
+@dataclass(frozen=True)
+class FunctionDecl(Node):
+    name: str
+    parameters: list[Parameter]
+    return_type: TypeRef
+    body: BlockStmt
+
+
+@dataclass(frozen=True)
+class ImportDecl(Node):
+    module_name: str
+
+
+@dataclass(frozen=True)
+class VarDecl(Node):
+    type_ref: TypeRef
+    name: str
+    initializer: Expr | None
+    is_const: bool = False
+
+
+@dataclass(frozen=True)
+class BlockStmt(Node):
+    statements: list[Stmt]
+
+
+@dataclass(frozen=True)
+class IfStmt(Node):
+    condition: Expr
+    then_branch: Stmt
+    else_branch: Stmt | None
+
+
+@dataclass(frozen=True)
+class WhileStmt(Node):
+    condition: Expr
+    body: Stmt
+
+
+@dataclass(frozen=True)
+class ForStmt(Node):
+    initializer: VarDecl | Expr | None
+    condition: Expr | None
+    increment: Expr | None
+    body: Stmt
+
+
+@dataclass(frozen=True)
+class BreakStmt(Node):
+    pass
+
+
+@dataclass(frozen=True)
+class ContinueStmt(Node):
+    pass
+
+
+@dataclass(frozen=True)
+class ReturnStmt(Node):
+    value: Expr | None
+
+
+@dataclass(frozen=True)
+class ExprStmt(Node):
+    expression: Expr
+
+
+@dataclass(frozen=True)
+class LiteralExpr(Node):
+    value: object
+    type_name: str | None = None
+
+
+@dataclass(frozen=True)
+class NameExpr(Node):
+    name: str
+
+
+@dataclass(frozen=True)
+class MemberExpr(Node):
+    object: Expr
+    name: str
+
+
+@dataclass(frozen=True)
+class UnaryExpr(Node):
+    operator: str
+    operand: Expr
+
+
+@dataclass(frozen=True)
+class BinaryExpr(Node):
+    left: Expr
+    operator: str
+    right: Expr
+
+
+@dataclass(frozen=True)
+class AssignExpr(Node):
+    target: Expr
+    value: Expr
+
+
+@dataclass(frozen=True)
+class CallExpr(Node):
+    callee: Expr
+    arguments: list[Expr]
+
+
+Expr: TypeAlias = (
+    LiteralExpr
+    | NameExpr
+    | MemberExpr
+    | UnaryExpr
+    | BinaryExpr
+    | AssignExpr
+    | CallExpr
+)
+Stmt: TypeAlias = (
+    VarDecl
+    | BlockStmt
+    | IfStmt
+    | WhileStmt
+    | ForStmt
+    | BreakStmt
+    | ContinueStmt
+    | ReturnStmt
+    | ExprStmt
+)
+TopLevel: TypeAlias = ImportDecl | FunctionDecl | Stmt
+
+
+@dataclass(frozen=True)
+class Program(Node):
+    declarations: list[TopLevel]
+
+
+def format_ast(node: object) -> str:
+    """Render the AST as a stable, indented tree for front-end inspection."""
+    lines: list[str] = []
+    _format_node(node, 0, lines)
+    return "\n".join(lines)
+
+
+def _format_node(node: object, depth: int, lines: list[str]) -> None:
+    indent = "  " * depth
+    if isinstance(node, list):
+        if not node:
+            lines.append(f"{indent}[]")
+        for item in node:
+            _format_node(item, depth, lines)
+        return
+    if node is None:
+        lines.append(f"{indent}None")
+        return
+    if not hasattr(node, "__dataclass_fields__"):
+        lines.append(f"{indent}{node!r}")
+        return
+
+    lines.append(f"{indent}{type(node).__name__}")
+    for field in fields(node):
+        if field.name in {"line", "column"}:
+            continue
+        value = getattr(node, field.name)
+        if hasattr(value, "__dataclass_fields__") or isinstance(value, list):
+            lines.append(f"{indent}  {field.name}:")
+            _format_node(value, depth + 2, lines)
+        else:
+            lines.append(f"{indent}  {field.name}: {value!r}")

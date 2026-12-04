@@ -1,0 +1,1 @@
+2:17: SEM001: type mismatch in initializer for 'count': expected int, got string

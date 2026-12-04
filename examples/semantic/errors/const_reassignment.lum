@@ -1,0 +1,4 @@
+fn main() -> void {
+    const int count = 1;
+    count = 2;
+}

@@ -1,0 +1,2 @@
+int result = 1 + 2 * 3;
+bool ready = false || true && !false;

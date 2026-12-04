@@ -1,0 +1,21 @@
+int globalCount = 2;
+
+fn identity(int value) -> int {
+    return value;
+}
+
+fn main() -> void {
+    char marker = 'x';
+    string label = "x";
+    string optionalLabel = null;
+    {
+        int globalCount = 4;
+        print(globalCount);
+    }
+    if (identity(globalCount) == 2) {
+        print(label + optionalLabel);
+        print(marker);
+    } else {
+        print("unexpected");
+    }
+}

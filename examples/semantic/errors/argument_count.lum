@@ -1,0 +1,7 @@
+fn add(int left, int right) -> int {
+    return left + right;
+}
+
+fn main() -> void {
+    print(add(1));
+}

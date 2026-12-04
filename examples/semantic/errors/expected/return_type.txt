@@ -1,0 +1,1 @@
+2:5: SEM005: void function cannot return a value

@@ -1,0 +1,20 @@
+1:1 TYPE_INT 'int'
+1:5 IDENTIFIER 'result'
+1:12 EQUAL '='
+1:14 INT_LITERAL '1' 1
+1:16 PLUS '+'
+1:18 INT_LITERAL '2' 2
+1:20 STAR '*'
+1:22 INT_LITERAL '3' 3
+1:23 SEMICOLON ';'
+2:1 TYPE_BOOL 'bool'
+2:6 IDENTIFIER 'ready'
+2:12 EQUAL '='
+2:14 FALSE 'false'
+2:20 OR_OR '||'
+2:23 TRUE 'true'
+2:28 AND_AND '&&'
+2:31 BANG '!'
+2:32 FALSE 'false'
+2:37 SEMICOLON ';'
+3:1 EOF ''
