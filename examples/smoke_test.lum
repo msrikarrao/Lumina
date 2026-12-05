@@ -1,0 +1,33 @@
+import math;
+import string;
+import io;
+
+fn computeScore(float rawDelta, float scaleFactor) -> float {
+    const float absDelta = math.abs(rawDelta);
+    const float capped = math.min(absDelta, 100.0);
+    const float boosted = math.pow(math.sqrt(math.max(capped, 1.0)), 1.5);
+    return boosted * scaleFactor;
+}
+
+fn formatReport(string label, float delta, float score) -> string {
+    const string scoreText = string.toString(score);
+    const string prefix = string.concat(label, " | delta=");
+    const string mid = string.concat(prefix, string.toString(delta));
+    const string withScore = string.concat(mid, " | score=");
+    const string line = string.concat(withScore, scoreText);
+    const string tag = string.substr(label, 0, math.min(string.len(label), 6));
+    print(tag);
+    print(line);
+    return line;
+}
+
+fn main() -> void {
+    const float delta = -42.0;
+    const float scale = 1.25;
+    const float score = computeScore(delta, scale);
+    const string report = formatReport("lumina-v0.1", delta, score);
+    io.writeFile("lumina_smoke_test.txt", report);
+    const string loaded = io.readFile("lumina_smoke_test.txt");
+    const int length = string.len(loaded);
+    print(string.concat("Saved characters: ", string.toString(length)));
+}

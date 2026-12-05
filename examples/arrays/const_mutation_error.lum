@@ -1,0 +1,4 @@
+fn main() -> void {
+    const string[] tags = ["ready", "done"];
+    tags[0] = "changed";
+}

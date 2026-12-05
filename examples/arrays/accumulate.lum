@@ -1,0 +1,22 @@
+fn sum(int[] values) -> int {
+    int total = 0;
+    for (int i = 0; i < array.len(values); i = i + 1) {
+        total = total + values[i];
+    }
+    return total;
+}
+
+fn identity(int[] values) -> int[] {
+    return values;
+}
+
+fn emptyValues() -> int[] {
+    return [];
+}
+
+fn main() -> void {
+    int[] values = identity([2, 4, 6, 8]);
+    int[] empty = emptyValues();
+    values[1] = values[1] + 1;
+    print(sum(values), array.len(values), array.len(empty), values);
+}
