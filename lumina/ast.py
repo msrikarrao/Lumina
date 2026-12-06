@@ -73,6 +73,16 @@ class VarDecl(Node):
 
 
 @dataclass(frozen=True)
+class VarDeclGroup(Node):
+    declarations: list[VarDecl]
+
+
+@dataclass(frozen=True)
+class DeleteStmt(Node):
+    name: str
+
+
+@dataclass(frozen=True)
 class BlockStmt(Node):
     statements: list[Stmt]
 
@@ -92,10 +102,22 @@ class WhileStmt(Node):
 
 @dataclass(frozen=True)
 class ForStmt(Node):
-    initializer: VarDecl | Expr | None
+    initializer: VarDecl | VarDeclGroup | Expr | None
     condition: Expr | None
     increment: Expr | None
     body: Stmt
+
+
+@dataclass(frozen=True)
+class SwitchCase(Node):
+    value: Expr | None
+    statements: list[Stmt]
+
+
+@dataclass(frozen=True)
+class SwitchStmt(Node):
+    expression: Expr
+    cases: list[SwitchCase]
 
 
 @dataclass(frozen=True)
@@ -186,6 +208,13 @@ class BinaryExpr(Node):
 
 
 @dataclass(frozen=True)
+class TernaryExpr(Node):
+    condition: Expr
+    true_branch: Expr
+    false_branch: Expr
+
+
+@dataclass(frozen=True)
 class AssignExpr(Node):
     target: Expr
     value: Expr
@@ -217,16 +246,20 @@ Expr: TypeAlias = (
     | DecrementExpr
     | UnaryExpr
     | BinaryExpr
+    | TernaryExpr
     | AssignExpr
     | CompoundAssignExpr
     | CallExpr
 )
 Stmt: TypeAlias = (
     VarDecl
+    | VarDeclGroup
+    | DeleteStmt
     | BlockStmt
     | IfStmt
     | WhileStmt
     | ForStmt
+    | SwitchStmt
     | BreakStmt
     | ContinueStmt
     | ReturnStmt

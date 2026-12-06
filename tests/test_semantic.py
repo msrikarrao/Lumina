@@ -113,6 +113,144 @@ class SemanticTests(unittest.TestCase):
                 ):
                     analyze(parse(source))
 
+    def test_ternary_checks_condition_branches_and_reference_types(self) -> None:
+        analyze(
+            parse(
+                """
+                class Base {}
+                class First extends Base {}
+                class Second extends Base {}
+                fn main() -> void {
+                    bool choose = true;
+                    Base value = choose ? new First() : new Second();
+                    string text = choose ? null : "available";
+                }
+                """
+            )
+        )
+        cases = (
+            ("fn main() -> void { int value = 1 ? 2 : 3; }", "ternary condition"),
+            (
+                'fn main() -> void { int value = true ? 2 : "three"; }',
+                "ternary expression",
+            ),
+        )
+        for source, context in cases:
+            with self.subTest(context=context):
+                with self.assertRaises(SemanticError) as raised:
+                    analyze(parse(source))
+                self.assertIn("SEM001", str(raised.exception))
+                self.assertIn(context, str(raised.exception))
+                self.assertIsNotNone(raised.exception.line)
+                self.assertIsNotNone(raised.exception.column)
+
+    def test_ternary_definite_assignment_requires_both_branches(self) -> None:
+        analyze(
+            parse(
+                "fn main() -> void { bool choose = true; int value; "
+                "int result = choose ? (value = 1) : (value = 2); "
+                "println(value, result); }"
+            )
+        )
+        with self.assertRaisesRegex(
+            SemanticError, "SEM010: variable 'value' may be uninitialized"
+        ):
+            analyze(
+                parse(
+                    "fn main() -> void { bool choose = true; int value; "
+                    "int result = choose ? (value = 1) : 2; println(value); }"
+                )
+            )
+
+    def test_del_rejects_later_use_and_allows_same_scope_redeclaration(self) -> None:
+        analyze(
+            parse(
+                "class Node {} "
+                "fn preserve(Node root) -> Node { Node saved = root; "
+                "del root; return saved; } "
+                "fn main() -> void { int value = 1; del value; "
+                "int value = 2; println(value); }"
+            )
+        )
+        with self.assertRaisesRegex(
+            SemanticError, "SEM002: variable 'value' has been deleted"
+        ):
+            analyze(
+                parse(
+                    "fn main() -> void { int value = 1; del value; "
+                    "println(value); }"
+                )
+            )
+        with self.assertRaisesRegex(
+            SemanticError, "SEM002: variable 'value' has been deleted"
+        ):
+            analyze(
+                parse(
+                    "fn main() -> void { bool remove = true; int value = 1; "
+                    "if (remove) del value; println(value); }"
+                )
+            )
+        with self.assertRaisesRegex(
+            SemanticError, "SEM003: cannot delete const variable 'value'"
+        ):
+            analyze(
+                parse("fn main() -> void { const int value = 1; del value; }")
+            )
+
+    def test_del_supports_global_redeclaration_and_rejects_deleted_global_use(
+        self,
+    ) -> None:
+        analyze(
+            parse(
+                "int value = 1; del value; int value = 2; "
+                "fn main() -> void { println(value); }"
+            )
+        )
+        with self.assertRaisesRegex(
+            SemanticError, "SEM002: variable 'value' has been deleted"
+        ):
+            analyze(
+                parse(
+                    "int value = 1; del value; "
+                    "fn main() -> void { println(value); }"
+                )
+            )
+
+    def test_switch_validates_case_types_constants_and_duplicates(self) -> None:
+        analyze(
+            parse(
+                "const int selected = 2; fn main() -> void { "
+                "switch (selected) { case 1 + 1: break; "
+                "case 3: break; default: break; } }"
+            )
+        )
+        cases = (
+            (
+                'fn main() -> void { switch (1) { case "one": break; } }',
+                "matching comparable type",
+            ),
+            (
+                "fn main() -> void { switch (1) { case 1: break; "
+                "case 1 + 0: break; } }",
+                "duplicate switch case value",
+            ),
+            (
+                "fn main() -> void { int value = 1; "
+                "switch (value) { case value: break; } }",
+                "compile-time constant",
+            ),
+            (
+                "fn main() -> void { switch (1) { default: break; "
+                "default: break; } }",
+                "only one default case",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaises(SemanticError) as raised:
+                    analyze(parse(source))
+                self.assertIn(expected, str(raised.exception))
+
     def test_semantic_diagnostics_include_source_locations(self) -> None:
         with self.assertRaises(SemanticError) as raised:
             analyze(parse("fn main() -> void {\n    println(missing);\n}"))
@@ -161,7 +299,7 @@ class SemanticTests(unittest.TestCase):
             ),
             "break outside loop": (
                 "fn main() -> void { break; }",
-                "1:21: SEM008: break is only valid inside a loop",
+                "1:21: SEM008: break is only valid inside a loop or switch",
             ),
         }
         for label, (source, expected) in cases.items():

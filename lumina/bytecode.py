@@ -14,6 +14,7 @@ from lumina.ast import (
     CompoundAssignExpr,
     ContinueStmt,
     DecrementExpr,
+    DeleteStmt,
     Expr,
     ExprStmt,
     ForStmt,
@@ -28,10 +29,13 @@ from lumina.ast import (
     Program,
     ReturnStmt,
     Stmt,
+    SwitchStmt,
     SuperExpr,
+    TernaryExpr,
     ThisExpr,
     UnaryExpr,
     VarDecl,
+    VarDeclGroup,
     WhileStmt,
 )
 from lumina.semantic import analyze
@@ -41,8 +45,10 @@ class Op(Enum):
     CONSTANT = auto()
     LOAD_LOCAL = auto()
     STORE_LOCAL = auto()
+    DELETE_LOCAL = auto()
     LOAD_GLOBAL = auto()
     STORE_GLOBAL = auto()
+    DELETE_GLOBAL = auto()
     DUP = auto()
     POP = auto()
     ADD = auto()
@@ -123,6 +129,7 @@ class BytecodeCompiler:
         self.scopes: list[dict[str, int]] = []
         self.local_count = 0
         self.loops: list[_LoopContext] = []
+        self.break_contexts: list[list[int]] = []
 
     def compile(self, program: Program) -> BytecodeProgram:
         checked_program = analyze(program)
@@ -131,7 +138,10 @@ class BytecodeCompiler:
         self.global_slots = {}
         self.functions = {}
         for declaration in checked_program.declarations:
-            if isinstance(declaration, VarDecl):
+            if (
+                isinstance(declaration, VarDecl)
+                and declaration.name not in self.global_slots
+            ):
                 self.global_slots[declaration.name] = len(self.global_names)
                 self.global_names.append(declaration.name)
 
@@ -308,6 +318,12 @@ class BytecodeCompiler:
                     self.global_slots[declaration.name],
                     declaration,
                 )
+            elif isinstance(declaration, DeleteStmt):
+                self._emit(
+                    Op.DELETE_GLOBAL,
+                    self.global_slots[declaration.name],
+                    declaration,
+                )
         self._emit(Op.CONSTANT, self._add_constant(None), program)
         self._emit(Op.RETURN, node=program)
         return self._finish_chunk("<globals>", 0)
@@ -332,6 +348,7 @@ class BytecodeCompiler:
         self.scopes = []
         self.local_count = 0
         self.loops = []
+        self.break_contexts = []
 
     def _finish_chunk(self, name: str, parameter_count: int) -> CodeChunk:
         return CodeChunk(
@@ -347,6 +364,21 @@ class BytecodeCompiler:
             if statement.initializer is not None:
                 self._compile_expression(statement.initializer)
                 self._emit(Op.STORE_LOCAL, slot, statement)
+            return
+        if isinstance(statement, VarDeclGroup):
+            for declaration in statement.declarations:
+                self._compile_statement(declaration)
+            return
+        if isinstance(statement, DeleteStmt):
+            resolved = self._resolve_name_optional(statement.name)
+            if resolved is None:
+                raise ValueError(f"unresolved variable {statement.name!r}")
+            kind, slot = resolved
+            self._emit(
+                Op.DELETE_LOCAL if kind == "local" else Op.DELETE_GLOBAL,
+                slot,
+                statement,
+            )
             return
         if isinstance(statement, BlockStmt):
             self.scopes.append({})
@@ -372,23 +404,30 @@ class BytecodeCompiler:
             else:
                 self._patch(else_jump, len(self.instructions))
             return
+        if isinstance(statement, SwitchStmt):
+            self._compile_switch(statement)
+            return
         if isinstance(statement, WhileStmt):
             condition_start = len(self.instructions)
             self._compile_expression(statement.condition)
             exit_jump = self._emit(Op.JUMP_IF_FALSE, -1, statement)
             loop = _LoopContext(condition_start, [], [])
             self.loops.append(loop)
+            self.break_contexts.append(loop.break_jumps)
             self._compile_scoped(statement.body)
             self._emit(Op.JUMP, condition_start, statement)
             exit_target = len(self.instructions)
             self._patch(exit_jump, exit_target)
             self._patch_loop_jumps(loop, exit_target, condition_start)
+            self.break_contexts.pop()
             self.loops.pop()
             return
         if isinstance(statement, ForStmt):
             self.scopes.append({})
             try:
                 if isinstance(statement.initializer, VarDecl):
+                    self._compile_statement(statement.initializer)
+                elif isinstance(statement.initializer, VarDeclGroup):
                     self._compile_statement(statement.initializer)
                 elif isinstance(statement.initializer, Expr):
                     self._compile_expression(statement.initializer)
@@ -402,6 +441,7 @@ class BytecodeCompiler:
 
                 loop = _LoopContext(None, [], [])
                 self.loops.append(loop)
+                self.break_contexts.append(loop.break_jumps)
                 self._compile_scoped(statement.body)
                 increment_start = len(self.instructions)
                 if statement.increment is not None:
@@ -412,15 +452,16 @@ class BytecodeCompiler:
                 if exit_jump is not None:
                     self._patch(exit_jump, exit_target)
                 self._patch_loop_jumps(loop, exit_target, increment_start)
+                self.break_contexts.pop()
                 self.loops.pop()
             finally:
                 self.scopes.pop()
             return
         if isinstance(statement, BreakStmt):
-            if not self.loops:
+            if not self.break_contexts:
                 raise ValueError("unvalidated break statement")
             jump = self._emit(Op.JUMP, -1, statement)
-            self.loops[-1].break_jumps.append(jump)
+            self.break_contexts[-1].append(jump)
             return
         if isinstance(statement, ContinueStmt):
             if not self.loops:
@@ -441,6 +482,54 @@ class BytecodeCompiler:
             self._emit(Op.RETURN, node=statement)
             return
         raise ValueError(f"unsupported statement: {type(statement).__name__}")
+
+    def _compile_switch(self, statement: SwitchStmt) -> None:
+        selector_slot = self.local_count
+        self.local_count += 1
+        self._compile_expression(statement.expression)
+        self._emit(Op.STORE_LOCAL, selector_slot, statement)
+
+        dispatch_jumps: list[tuple[int, int]] = []
+        default_case: int | None = None
+        for case_index, case in enumerate(statement.cases):
+            if case.value is None:
+                default_case = case_index
+                continue
+            self._emit(Op.LOAD_LOCAL, selector_slot, case)
+            self._compile_expression(case.value)
+            self._emit(Op.EQUAL, node=case)
+            dispatch_jumps.append(
+                (self._emit(Op.JUMP_IF_TRUE, -1, case), case_index)
+            )
+        default_jump = self._emit(Op.JUMP, -1, statement)
+
+        case_targets: list[int] = []
+        break_jumps: list[int] = []
+        self.break_contexts.append(break_jumps)
+        try:
+            for case in statement.cases:
+                case_targets.append(len(self.instructions))
+                self.scopes.append({})
+                try:
+                    for child in case.statements:
+                        self._compile_statement(child)
+                finally:
+                    self.scopes.pop()
+        finally:
+            self.break_contexts.pop()
+
+        cleanup_target = len(self.instructions)
+        for jump, case_index in dispatch_jumps:
+            self._patch(jump, case_targets[case_index])
+        self._patch(
+            default_jump,
+            case_targets[default_case]
+            if default_case is not None
+            else cleanup_target,
+        )
+        for jump in break_jumps:
+            self._patch(jump, cleanup_target)
+        self._emit(Op.DELETE_LOCAL, selector_slot, statement)
 
     def _compile_scoped(self, statement: Stmt) -> None:
         self.scopes.append({})
@@ -607,6 +696,15 @@ class BytecodeCompiler:
             return
         if isinstance(expression, BinaryExpr):
             self._compile_binary(expression)
+            return
+        if isinstance(expression, TernaryExpr):
+            self._compile_expression(expression.condition)
+            false_jump = self._emit(Op.JUMP_IF_FALSE, -1, expression)
+            self._compile_expression(expression.true_branch)
+            end_jump = self._emit(Op.JUMP, -1, expression)
+            self._patch(false_jump, len(self.instructions))
+            self._compile_expression(expression.false_branch)
+            self._patch(end_jump, len(self.instructions))
             return
         if isinstance(expression, CallExpr):
             if isinstance(expression.callee, NameExpr):

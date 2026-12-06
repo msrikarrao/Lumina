@@ -28,6 +28,20 @@ Use `i++` and `i--` to increment or decrement an `int` or `float` variable by
 one, and `value += amount`, `value -= amount`, `value *= amount`,
 `value /= amount`, or `value %= amount` as shorthand for arithmetic assignment.
 
+Use `del name;` to clear a mutable variable binding. Reads or writes after
+deletion are compile-time errors until the name is declared again in that
+scope. `const` variables cannot be deleted.
+
+`switch (value) { case constant: ... default: ... }` selects a case using
+matching comparable types and compile-time constant labels. Cases fall through
+in source order; `break;` exits the nearest loop or switch.
+
+Conditional expressions use `condition ? trueExpr : falseExpr`. The condition
+must be `bool`; branches must have compatible types. Class branches use their
+nearest common superclass, and `null` is compatible with strings and class
+references. The operator is lower precedence than `||`, right-associative, and
+evaluates only the selected branch.
+
 ## Classes
 
 Classes support public/private fields and methods, constructors named after the

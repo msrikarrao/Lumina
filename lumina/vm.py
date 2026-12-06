@@ -136,7 +136,7 @@ class VirtualMachine:
             except IndexError:
                 self._raise_runtime_error(frame, instruction, "constant index out of range")
             return
-        if op in {Op.LOAD_LOCAL, Op.STORE_LOCAL}:
+        if op in {Op.LOAD_LOCAL, Op.STORE_LOCAL, Op.DELETE_LOCAL}:
             slot = self._integer_operand(frame, instruction)
             if slot < 0 or slot >= len(frame.locals):
                 self._raise_runtime_error(frame, instruction, "local slot out of range")
@@ -147,10 +147,12 @@ class VirtualMachine:
                         frame, instruction, "read of uninitialized local"
                     )
                 self.stack.append(value)
+            elif op is Op.DELETE_LOCAL:
+                frame.locals[slot] = _UNINITIALIZED
             else:
                 frame.locals[slot] = self._pop(frame, instruction)
             return
-        if op in {Op.LOAD_GLOBAL, Op.STORE_GLOBAL}:
+        if op in {Op.LOAD_GLOBAL, Op.STORE_GLOBAL, Op.DELETE_GLOBAL}:
             slot = self._integer_operand(frame, instruction)
             if slot < 0 or slot >= len(self.globals):
                 self._raise_runtime_error(frame, instruction, "global slot out of range")
@@ -161,6 +163,8 @@ class VirtualMachine:
                         frame, instruction, "read of uninitialized global"
                     )
                 self.stack.append(value)
+            elif op is Op.DELETE_GLOBAL:
+                self.globals[slot] = _UNINITIALIZED
             else:
                 self.globals[slot] = self._pop(frame, instruction)
             return

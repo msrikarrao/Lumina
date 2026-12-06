@@ -15,6 +15,7 @@ from lumina.ast import (
     CompoundAssignExpr,
     ContinueStmt,
     DecrementExpr,
+    DeleteStmt,
     Expr,
     ExprStmt,
     ForStmt,
@@ -31,12 +32,16 @@ from lumina.ast import (
     Program,
     ReturnStmt,
     Stmt,
+    SwitchCase,
+    SwitchStmt,
     SuperExpr,
+    TernaryExpr,
     ThisExpr,
     TopLevel,
     TypeRef,
     UnaryExpr,
     VarDecl,
+    VarDeclGroup,
     WhileStmt,
 )
 
@@ -46,6 +51,7 @@ _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
 _MODULE_NAMES = {"math", "io", "string", "array"}
 _ARRAY_ELEMENT_TYPES = _VALUE_TYPES
+_NOT_CONSTANT = object()
 
 
 @dataclass(frozen=True)
@@ -158,8 +164,12 @@ class SemanticAnalyzer:
         self.imported_modules: set[str] = set()
         self.current_return_type: str | None = None
         self.loop_depth = 0
+        self.break_depth = 0
         self.initialized: set[int] = set()
+        self.deleted: set[int] = set()
+        self.constant_values: dict[int, object] = {}
         self.global_initialized: set[int] = set()
+        self.global_deleted: set[int] = set()
         self.next_symbol_id = 0
         self.current_class: str | None = None
         self.in_constructor = False
@@ -171,8 +181,12 @@ class SemanticAnalyzer:
         self.imported_modules = set()
         self.current_return_type = None
         self.loop_depth = 0
+        self.break_depth = 0
         self.initialized = set()
+        self.deleted = set()
+        self.constant_values = {}
         self.global_initialized = set()
+        self.global_deleted = set()
         self.next_symbol_id = 0
         self.current_class = None
         self.in_constructor = False
@@ -182,6 +196,8 @@ class SemanticAnalyzer:
         for declaration in program.declarations:
             if isinstance(declaration, VarDecl):
                 self._check_variable(declaration, already_declared=True)
+            elif isinstance(declaration, DeleteStmt):
+                self._check_statement(declaration)
             elif not isinstance(declaration, (FunctionDecl, ImportDecl, ClassDecl)):
                 self._fail(
                     "SEM008",
@@ -190,6 +206,7 @@ class SemanticAnalyzer:
                 )
 
         self.global_initialized = set(self.initialized)
+        self.global_deleted = set(self.deleted)
         for declaration in program.declarations:
             if isinstance(declaration, FunctionDecl):
                 self._check_function(declaration)
@@ -461,6 +478,7 @@ class SemanticAnalyzer:
                 )
             self.imported_modules.add(declaration.module_name)
 
+        deleted_globals: set[str] = set()
         for declaration in declarations:
             if isinstance(declaration, FunctionDecl):
                 if declaration.name in {"print", "println", "input"} | _MODULE_NAMES:
@@ -496,9 +514,31 @@ class SemanticAnalyzer:
                         f"module name {declaration.name!r} is reserved",
                         declaration,
                     )
+                if declaration.name in global_scope:
+                    if declaration.name not in deleted_globals:
+                        self._fail(
+                            "SEM007",
+                            f"duplicate top-level name {declaration.name!r}",
+                            declaration,
+                        )
+                    existing = global_scope[declaration.name]
+                    type_name = self._checked_type(
+                        declaration.type_ref, allow_void=False
+                    )
+                    if (
+                        existing.type_name != type_name
+                        or existing.is_const != declaration.is_const
+                    ):
+                        self._type_mismatch(
+                            existing.type_name,
+                            type_name,
+                            f"redeclaration of {declaration.name!r} after 'del'",
+                            declaration,
+                        )
+                    deleted_globals.remove(declaration.name)
+                    continue
                 if (
-                    declaration.name in global_scope
-                    or declaration.name in self.functions
+                    declaration.name in self.functions
                     or declaration.name in self.classes
                 ):
                     self._fail(
@@ -510,6 +550,9 @@ class SemanticAnalyzer:
                 global_scope[declaration.name] = self._new_symbol(
                     type_name, declaration.is_const
                 )
+            elif isinstance(declaration, DeleteStmt):
+                if declaration.name in global_scope:
+                    deleted_globals.add(declaration.name)
 
     def _check_function(self, function: FunctionDecl) -> None:
         signature = self.functions[function.name]
@@ -534,7 +577,9 @@ class SemanticAnalyzer:
         self.current_return_type = return_type
         self.in_constructor = is_constructor
         self.loop_depth = 0
+        self.break_depth = 0
         self.initialized = set(self.global_initialized)
+        self.deleted = set(self.global_deleted)
         self.scopes.append({})
         try:
             if self.current_class is not None:
@@ -560,6 +605,7 @@ class SemanticAnalyzer:
             self.scopes.pop()
             self.current_return_type = None
             self.initialized = set(self.global_initialized)
+            self.deleted = set(self.global_deleted)
             self.in_constructor = False
 
     def _check_variable(
@@ -578,6 +624,8 @@ class SemanticAnalyzer:
             self._declare_local(declaration.name, symbol, declaration)
         else:
             symbol = self.scopes[0][declaration.name]
+            self.deleted.discard(symbol.symbol_id)
+            self.initialized.discard(symbol.symbol_id)
         if declaration.initializer is not None:
             actual_type = self._expression_type(
                 declaration.initializer, expected_type=type_name
@@ -589,74 +637,132 @@ class SemanticAnalyzer:
                 declaration.initializer,
             )
             self.initialized.add(symbol.symbol_id)
+            if declaration.is_const:
+                constant_value = self._constant_value(declaration.initializer)
+                if constant_value is not _NOT_CONSTANT:
+                    self.constant_values[symbol.symbol_id] = constant_value
 
     def _check_statement(self, statement: Stmt) -> bool:
         if isinstance(statement, VarDecl):
             self._check_variable(statement)
+            return False
+        if isinstance(statement, VarDeclGroup):
+            for declaration in statement.declarations:
+                self._check_variable(declaration)
+            return False
+        if isinstance(statement, DeleteStmt):
+            symbol = self._find_variable(statement.name)
+            if symbol is None:
+                self._fail(
+                    "SEM002",
+                    f"undeclared variable {statement.name!r}",
+                    statement,
+                )
+            if symbol.symbol_id in self.deleted:
+                self._fail(
+                    "SEM002",
+                    f"variable {statement.name!r} has already been deleted",
+                    statement,
+                )
+            if symbol.is_const:
+                self._fail(
+                    "SEM003",
+                    f"cannot delete const variable {statement.name!r}",
+                    statement,
+                )
+            self.deleted.add(symbol.symbol_id)
+            self.initialized.discard(symbol.symbol_id)
             return False
         if isinstance(statement, BlockStmt):
             return self._check_block(statement)
         if isinstance(statement, IfStmt):
             self._require_bool(statement.condition, "if condition")
             before = set(self.initialized)
+            before_deleted = set(self.deleted)
             then_returns = self._check_scoped_statement(statement.then_branch)
             then_state = set(self.initialized)
+            then_deleted = set(self.deleted)
             self.initialized = set(before)
+            self.deleted = set(before_deleted)
             else_returns = (
                 self._check_scoped_statement(statement.else_branch)
                 if statement.else_branch is not None
                 else False
             )
             else_state = set(self.initialized)
+            else_deleted = set(self.deleted)
             if then_returns and not else_returns:
                 self.initialized = else_state
+                self.deleted = else_deleted
             elif else_returns and not then_returns:
                 self.initialized = then_state
+                self.deleted = then_deleted
             else:
                 self.initialized = then_state & else_state
+                self.deleted = then_deleted | else_deleted
             return then_returns and else_returns
         if isinstance(statement, WhileStmt):
             self._require_bool(statement.condition, "while condition")
             before = set(self.initialized)
+            before_deleted = set(self.deleted)
             self.loop_depth += 1
+            self.break_depth += 1
             try:
                 self._check_scoped_statement(statement.body)
             finally:
                 self.loop_depth -= 1
+                self.break_depth -= 1
                 self.initialized = before
+                self.deleted.update(before_deleted)
             return False
         if isinstance(statement, ForStmt):
             self.scopes.append({})
             try:
                 if isinstance(statement.initializer, VarDecl):
                     self._check_variable(statement.initializer)
+                elif isinstance(statement.initializer, VarDeclGroup):
+                    for declaration in statement.initializer.declarations:
+                        self._check_variable(declaration)
                 elif isinstance(statement.initializer, Expr):
                     self._expression_type(statement.initializer)
                 if statement.condition is not None:
                     self._require_bool(statement.condition, "for condition")
                 before_loop = set(self.initialized)
+                before_deleted = set(self.deleted)
                 if statement.increment is not None:
                     increment = statement.increment
                 else:
                     increment = None
                 self.loop_depth += 1
+                self.break_depth += 1
                 try:
                     self._check_scoped_statement(statement.body)
                     if increment is not None:
                         self._expression_type(increment)
                 finally:
                     self.loop_depth -= 1
+                    self.break_depth -= 1
                     self.initialized = before_loop
+                    self.deleted.update(before_deleted)
             finally:
                 loop_local_ids = {
                     symbol.symbol_id for symbol in self.scopes[-1].values()
                 }
                 self.scopes.pop()
                 self.initialized.difference_update(loop_local_ids)
+                self.deleted.difference_update(loop_local_ids)
+                for symbol_id in loop_local_ids:
+                    self.constant_values.pop(symbol_id, None)
             return False
+        if isinstance(statement, SwitchStmt):
+            return self._check_switch(statement)
         if isinstance(statement, BreakStmt):
-            if self.loop_depth == 0:
-                self._fail("SEM008", "break is only valid inside a loop", statement)
+            if self.break_depth == 0:
+                self._fail(
+                    "SEM008",
+                    "break is only valid inside a loop or switch",
+                    statement,
+                )
             return False
         if isinstance(statement, ContinueStmt):
             if self.loop_depth == 0:
@@ -700,6 +806,79 @@ class SemanticAnalyzer:
             statement,
         )
 
+    def _check_switch(self, statement: SwitchStmt) -> bool:
+        selector_type = self._expression_type(statement.expression)
+        if not self._same_equality_type(selector_type, selector_type):
+            self._type_mismatch(
+                "comparable value", selector_type, "switch selector", statement
+            )
+
+        before = set(self.initialized)
+        before_deleted = set(self.deleted)
+        seen_values: set[tuple[str, object]] = set()
+        default_seen = False
+        case_returns: list[bool] = []
+        deleted_states: list[set[int]] = []
+        self.break_depth += 1
+        try:
+            for case in statement.cases:
+                if case.value is None:
+                    if default_seen:
+                        self._fail(
+                            "SEM007", "switch may contain only one default case", case
+                        )
+                    default_seen = True
+                else:
+                    self.initialized = set(before)
+                    self.deleted = set(before_deleted)
+                    case_type = self._expression_type(case.value)
+                    if not self._same_equality_type(selector_type, case_type):
+                        self._type_mismatch(
+                            "matching comparable type",
+                            case_type,
+                            "switch case",
+                            case,
+                        )
+                    value = self._constant_value(case.value)
+                    if value is _NOT_CONSTANT:
+                        self._fail(
+                            "SEM009",
+                            "switch case label must be a compile-time constant",
+                            case,
+                        )
+                    key = (case_type, value)
+                    if key in seen_values:
+                        self._fail(
+                            "SEM007",
+                            f"duplicate switch case value {value!r}",
+                            case,
+                        )
+                    seen_values.add(key)
+
+                self.initialized = set(before)
+                self.deleted = set(before_deleted)
+                self.scopes.append({})
+                try:
+                    returns = self._check_statements(case.statements)
+                    case_returns.append(returns)
+                    if not returns:
+                        deleted_states.append(set(self.deleted))
+                finally:
+                    local_ids = {
+                        symbol.symbol_id for symbol in self.scopes[-1].values()
+                    }
+                    self.scopes.pop()
+                    self.initialized.difference_update(local_ids)
+                    self.deleted.difference_update(local_ids)
+                    for symbol_id in local_ids:
+                        self.constant_values.pop(symbol_id, None)
+        finally:
+            self.break_depth -= 1
+
+        self.initialized = before
+        self.deleted = before_deleted.union(*deleted_states)
+        return default_seen and bool(case_returns) and all(case_returns)
+
     def _check_block(self, block: BlockStmt) -> bool:
         self.scopes.append({})
         try:
@@ -710,6 +889,9 @@ class SemanticAnalyzer:
             }
             self.scopes.pop()
             self.initialized.difference_update(local_ids)
+            self.deleted.difference_update(local_ids)
+            for symbol_id in local_ids:
+                self.constant_values.pop(symbol_id, None)
 
     def _check_scoped_statement(self, statement: Stmt) -> bool:
         self.scopes.append({})
@@ -721,6 +903,9 @@ class SemanticAnalyzer:
             }
             self.scopes.pop()
             self.initialized.difference_update(local_ids)
+            self.deleted.difference_update(local_ids)
+            for symbol_id in local_ids:
+                self.constant_values.pop(symbol_id, None)
 
     def _check_statements(self, statements: list[Stmt]) -> bool:
         always_returns = False
@@ -869,6 +1054,9 @@ class SemanticAnalyzer:
                     f"undeclared variable {expression.target.name!r}",
                     expression.target,
                 )
+            self._require_live_binding(
+                symbol, expression.target.name, expression
+            )
             if symbol.is_const:
                 self._fail(
                     "SEM003",
@@ -907,6 +1095,9 @@ class SemanticAnalyzer:
                     f"undeclared variable {expression.target.name!r}",
                     expression.target,
                 )
+            self._require_live_binding(
+                symbol, expression.target.name, expression
+            )
             if symbol.is_const:
                 self._fail(
                     "SEM003",
@@ -968,6 +1159,7 @@ class SemanticAnalyzer:
                     f"undeclared variable {expression.name!r}",
                     expression,
                 )
+            self._require_live_binding(symbol, expression.name, expression)
             if symbol.symbol_id not in self.initialized:
                 self._fail(
                     "SEM010",
@@ -1056,6 +1248,9 @@ class SemanticAnalyzer:
                     f"undeclared variable {expression.target.name!r}",
                     expression.target,
                 )
+            self._require_live_binding(
+                symbol, expression.target.name, expression
+            )
             if symbol.is_const:
                 self._fail(
                     "SEM003",
@@ -1150,6 +1345,21 @@ class SemanticAnalyzer:
                         value = left_value * right_value
                     self._check_integer_range(value, expression)
             return result_type
+
+        if isinstance(expression, TernaryExpr):
+            self._require_bool(expression.condition, "ternary condition")
+            branch_input = set(self.initialized)
+            true_type = self._expression_type(
+                expression.true_branch, expected_type=expected_type
+            )
+            true_state = set(self.initialized)
+            self.initialized = set(branch_input)
+            false_type = self._expression_type(
+                expression.false_branch, expected_type=expected_type
+            )
+            false_state = set(self.initialized)
+            self.initialized = true_state & false_state
+            return self._common_ternary_type(true_type, false_type, expression)
 
         if isinstance(expression, CallExpr):
             return self._call_type(expression)
@@ -1498,6 +1708,31 @@ class SemanticAnalyzer:
             current = self.classes[current].superclass
         return False
 
+    def _common_ternary_type(self, left: str, right: str, node: Node) -> str:
+        if left == right:
+            return left
+        if left == "null" and (right == "string" or right in self.classes):
+            return right
+        if right == "null" and (left == "string" or left in self.classes):
+            return left
+        if left in self.classes and right in self.classes:
+            ancestors: set[str] = set()
+            current: str | None = left
+            while current is not None:
+                ancestors.add(current)
+                current = self.classes[current].superclass
+            current = right
+            while current is not None:
+                if current in ancestors:
+                    return current
+                current = self.classes[current].superclass
+        self._type_mismatch(
+            "compatible branch types",
+            f"{left} and {right}",
+            "ternary expression",
+            node,
+        )
+
     def _same_equality_type(self, left: str, right: str) -> bool:
         if left == right and (
             left in _VALUE_TYPES | {"null"} or left in self.classes
@@ -1538,9 +1773,15 @@ class SemanticAnalyzer:
             return
         self._type_mismatch(expected, actual, context, node)
 
+    def _require_live_binding(
+        self, symbol: VariableSymbol, name: str, node: Node
+    ) -> None:
+        if symbol.symbol_id in self.deleted:
+            self._fail("SEM002", f"variable {name!r} has been deleted", node)
+
     def _type_mismatch(
         self, expected: str, actual: str, context: str, node: Node
-    ) -> None:
+    ) -> NoReturn:
         self._fail(
             "SEM001",
             f"type mismatch in {context}: expected {expected}, got {actual}",
@@ -1580,11 +1821,14 @@ class SemanticAnalyzer:
             self._fail("SEM007", f"module name {name!r} is reserved", node)
         scope = self.scopes[-1]
         if name in scope:
-            self._fail(
-                "SEM007",
-                f"duplicate declaration of {name!r} in the same scope",
-                node,
-            )
+            previous = scope[name]
+            if previous.symbol_id not in self.deleted:
+                self._fail(
+                    "SEM007",
+                    f"duplicate declaration of {name!r} in the same scope",
+                    node,
+                )
+            self.deleted.discard(previous.symbol_id)
         scope[name] = symbol
 
     def _new_symbol(self, type_name: str, is_const: bool) -> VariableSymbol:
@@ -1615,6 +1859,85 @@ class SemanticAnalyzer:
                     return left - right
                 return left * right
         return None
+
+    def _constant_value(self, expression: Expr) -> object:
+        if isinstance(expression, LiteralExpr):
+            return expression.value
+        if isinstance(expression, NameExpr):
+            symbol = self._find_variable(expression.name)
+            if symbol is not None and symbol.is_const:
+                return self.constant_values.get(symbol.symbol_id, _NOT_CONSTANT)
+        if isinstance(expression, UnaryExpr):
+            value = self._constant_value(expression.operand)
+            if value is _NOT_CONSTANT:
+                return _NOT_CONSTANT
+            if expression.operator == "!" and type(value) is bool:
+                return not value
+            if expression.operator == "+" and type(value) in {int, float}:
+                return value
+            if expression.operator == "-" and type(value) in {int, float}:
+                return -value
+            return _NOT_CONSTANT
+        if isinstance(expression, BinaryExpr):
+            left = self._constant_value(expression.left)
+            if left is _NOT_CONSTANT:
+                return _NOT_CONSTANT
+            if expression.operator == "&&" and left is False:
+                return False
+            if expression.operator == "||" and left is True:
+                return True
+            right = self._constant_value(expression.right)
+            if right is _NOT_CONSTANT:
+                return _NOT_CONSTANT
+            if expression.operator == "&&" and type(left) is type(right) is bool:
+                return left and right
+            if expression.operator == "||" and type(left) is type(right) is bool:
+                return left or right
+            if expression.operator == "==":
+                return left == right
+            if expression.operator == "!=":
+                return left != right
+            if expression.operator in {"<", "<=", ">", ">="}:
+                if expression.operator == "<":
+                    return left < right
+                if expression.operator == "<=":
+                    return left <= right
+                if expression.operator == ">":
+                    return left > right
+                return left >= right
+            if expression.operator == "+" and type(left) is type(right) is str:
+                return left + right
+            if (
+                type(left) in {int, float}
+                and type(left) is type(right)
+                and expression.operator in {"+", "-", "*", "/", "%"}
+            ):
+                if expression.operator in {"/", "%"} and right == 0:
+                    return _NOT_CONSTANT
+                if expression.operator == "+":
+                    return left + right
+                if expression.operator == "-":
+                    return left - right
+                if expression.operator == "*":
+                    return left * right
+                if expression.operator == "/" and type(left) is int:
+                    quotient = abs(left) // abs(right)
+                    return -quotient if (left < 0) != (right < 0) else quotient
+                if expression.operator == "/":
+                    return left / right
+                quotient = abs(left) // abs(right)
+                if (left < 0) != (right < 0):
+                    quotient = -quotient
+                return left - quotient * right
+        if isinstance(expression, TernaryExpr):
+            condition = self._constant_value(expression.condition)
+            if condition is _NOT_CONSTANT or type(condition) is not bool:
+                return _NOT_CONSTANT
+            branch = (
+                expression.true_branch if condition else expression.false_branch
+            )
+            return self._constant_value(branch)
+        return _NOT_CONSTANT
 
     def _check_integer_range(self, value: int, node: Node) -> None:
         if not _INT_MIN <= value <= _INT_MAX:

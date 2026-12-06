@@ -22,10 +22,14 @@ class TokenType(Enum):
     PUBLIC = auto()
     PRIVATE = auto()
     CONST = auto()
+    DEL = auto()
     IF = auto()
     ELSE = auto()
     WHILE = auto()
     FOR = auto()
+    SWITCH = auto()
+    CASE = auto()
+    DEFAULT = auto()
     BREAK = auto()
     CONTINUE = auto()
     RETURN = auto()
@@ -48,6 +52,7 @@ class TokenType(Enum):
     COMMA = auto()
     DOT = auto()
     SEMICOLON = auto()
+    QUESTION = auto()
     COLON = auto()
     ARROW = auto()
     PLUS = auto()
@@ -85,10 +90,14 @@ KEYWORDS: dict[str, TokenType] = {
     "public": TokenType.PUBLIC,
     "private": TokenType.PRIVATE,
     "const": TokenType.CONST,
+    "del": TokenType.DEL,
     "if": TokenType.IF,
     "else": TokenType.ELSE,
     "while": TokenType.WHILE,
     "for": TokenType.FOR,
+    "switch": TokenType.SWITCH,
+    "case": TokenType.CASE,
+    "default": TokenType.DEFAULT,
     "break": TokenType.BREAK,
     "continue": TokenType.CONTINUE,
     "return": TokenType.RETURN,
@@ -113,6 +122,7 @@ _SINGLE_CHAR_TOKENS: dict[str, TokenType] = {
     ",": TokenType.COMMA,
     ".": TokenType.DOT,
     ";": TokenType.SEMICOLON,
+    "?": TokenType.QUESTION,
     ":": TokenType.COLON,
 }
 

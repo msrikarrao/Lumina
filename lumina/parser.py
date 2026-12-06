@@ -16,6 +16,7 @@ from lumina.ast import (
     ContinueStmt,
     ConstructorDecl,
     DecrementExpr,
+    DeleteStmt,
     Expr,
     ExprStmt,
     ForStmt,
@@ -32,12 +33,16 @@ from lumina.ast import (
     Program,
     ReturnStmt,
     Stmt,
+    SwitchCase,
+    SwitchStmt,
     SuperExpr,
+    TernaryExpr,
     ThisExpr,
     TopLevel,
     TypeRef,
     UnaryExpr,
     VarDecl,
+    VarDeclGroup,
     WhileStmt,
 )
 from lumina.lexer import Lexer, Token, TokenType
@@ -106,9 +111,16 @@ class Parser:
             elif self.stream.match(TokenType.FN):
                 seen_declaration = True
                 declarations.append(self._function_declaration())
+            elif self.stream.check(TokenType.DEL):
+                seen_declaration = True
+                declarations.append(self._statement())
             else:
                 seen_declaration = True
-                declarations.append(self._var_declaration())
+                declaration = self._var_declaration()
+                if isinstance(declaration, VarDeclGroup):
+                    declarations.extend(declaration.declarations)
+                else:
+                    declarations.append(declaration)
         if declarations:
             return Program(
                 declarations,
@@ -178,18 +190,21 @@ class Parser:
                 )
             else:
                 type_ref = self._type_ref()
-                field_name = self.stream.consume(
-                    TokenType.IDENTIFIER, "expected field name"
-                ).lexeme
-                fields.append(
-                    ClassField(
-                        type_ref,
-                        field_name,
-                        visibility,
-                        line=type_ref.line,
-                        column=type_ref.column,
+                while True:
+                    field_name = self.stream.consume(
+                        TokenType.IDENTIFIER, "expected field name"
+                    ).lexeme
+                    fields.append(
+                        ClassField(
+                            type_ref,
+                            field_name,
+                            visibility,
+                            line=type_ref.line,
+                            column=type_ref.column,
+                        )
                     )
-                )
+                    if not self.stream.match(TokenType.COMMA):
+                        break
                 self.stream.consume(
                     TokenType.SEMICOLON, "expected ';' after class field"
                 )
@@ -269,21 +284,38 @@ class Parser:
                 )
         return TypeRef(name, line=token.line, column=token.column)
 
-    def _var_declaration(self, expect_semicolon: bool = True) -> VarDecl:
+    def _var_declaration(
+        self, expect_semicolon: bool = True
+    ) -> VarDecl | VarDeclGroup:
         start = self.stream.peek()
         is_const = self.stream.match(TokenType.CONST)
         type_ref = self._type_ref()
-        name = self.stream.consume(TokenType.IDENTIFIER, "expected variable name").lexeme
-        initializer: Expr | None = None
-        if self.stream.match(TokenType.EQUAL):
-            initializer = self._expression()
+        declarations: list[VarDecl] = []
+        while True:
+            name = self.stream.consume(
+                TokenType.IDENTIFIER, "expected variable name"
+            ).lexeme
+            initializer: Expr | None = None
+            if self.stream.match(TokenType.EQUAL):
+                initializer = self._expression()
+            declarations.append(
+                VarDecl(
+                    type_ref,
+                    name,
+                    initializer,
+                    is_const,
+                    line=start.line,
+                    column=start.column,
+                )
+            )
+            if not self.stream.match(TokenType.COMMA):
+                break
         if expect_semicolon:
             self.stream.consume(TokenType.SEMICOLON, "expected ';' after declaration")
-        return VarDecl(
-            type_ref,
-            name,
-            initializer,
-            is_const,
+        if len(declarations) == 1:
+            return declarations[0]
+        return VarDeclGroup(
+            declarations,
             line=start.line,
             column=start.column,
         )
@@ -291,10 +323,21 @@ class Parser:
     def _statement(self) -> Stmt:
         if self.stream.match(TokenType.LEFT_BRACE):
             return self._block_after_open()
+        if self.stream.match(TokenType.DEL):
+            keyword = self.stream.previous()
+            name = self.stream.consume(
+                TokenType.IDENTIFIER, "expected variable name after 'del'"
+            )
+            self.stream.consume(TokenType.SEMICOLON, "expected ';' after 'del'")
+            return DeleteStmt(
+                name.lexeme, line=keyword.line, column=keyword.column
+            )
         if self.stream.match(TokenType.IF):
             return self._if_statement()
         if self.stream.match(TokenType.WHILE):
             return self._while_statement()
+        if self.stream.match(TokenType.SWITCH):
+            return self._switch_statement()
         if self.stream.match(TokenType.FOR):
             return self._for_statement()
         if self.stream.match(TokenType.BREAK):
@@ -357,11 +400,55 @@ class Parser:
             column=start.column,
         )
 
+    def _switch_statement(self) -> SwitchStmt:
+        start = self.stream.previous()
+        self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after 'switch'")
+        expression = self._expression()
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after switch value")
+        self.stream.consume(TokenType.LEFT_BRACE, "expected '{' before switch cases")
+        cases: list[SwitchCase] = []
+        while not self.stream.check(TokenType.RIGHT_BRACE, TokenType.EOF):
+            if self.stream.match(TokenType.CASE):
+                case_start = self.stream.previous()
+                value = self._expression()
+            elif self.stream.match(TokenType.DEFAULT):
+                case_start = self.stream.previous()
+                value = None
+            else:
+                raise ParseError(
+                    "expected 'case' or 'default' in switch",
+                    self.stream.peek(),
+                )
+            self.stream.consume(TokenType.COLON, "expected ':' after switch label")
+            statements: list[Stmt] = []
+            while not self.stream.check(
+                TokenType.CASE,
+                TokenType.DEFAULT,
+                TokenType.RIGHT_BRACE,
+                TokenType.EOF,
+            ):
+                statements.append(self._statement())
+            cases.append(
+                SwitchCase(
+                    value,
+                    statements,
+                    line=case_start.line,
+                    column=case_start.column,
+                )
+            )
+        self.stream.consume(TokenType.RIGHT_BRACE, "expected '}' after switch cases")
+        return SwitchStmt(
+            expression,
+            cases,
+            line=start.line,
+            column=start.column,
+        )
+
     def _for_statement(self) -> ForStmt:
         start = self.stream.previous()
         self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after for")
         if self.stream.match(TokenType.SEMICOLON):
-            initializer: VarDecl | Expr | None = None
+            initializer: VarDecl | VarDeclGroup | Expr | None = None
         elif self._is_var_declaration():
             initializer = self._var_declaration()
         else:
@@ -412,7 +499,7 @@ class Parser:
         return self._assignment()
 
     def _assignment(self) -> Expr:
-        expression = self._logical_or()
+        expression = self._ternary()
         if self.stream.match(TokenType.EQUAL):
             value = self._assignment()
             return AssignExpr(
@@ -465,6 +552,22 @@ class Parser:
                 column=operator.column,
             )
         return expression
+
+    def _ternary(self) -> Expr:
+        condition = self._logical_or()
+        if not self.stream.match(TokenType.QUESTION):
+            return condition
+        operator = self.stream.previous()
+        true_branch = self._expression()
+        self.stream.consume(TokenType.COLON, "expected ':' in conditional expression")
+        false_branch = self._assignment()
+        return TernaryExpr(
+            condition,
+            true_branch,
+            false_branch,
+            line=operator.line,
+            column=operator.column,
+        )
 
     def _logical_or(self) -> Expr:
         return self._left_associative(self._logical_and, TokenType.OR_OR)

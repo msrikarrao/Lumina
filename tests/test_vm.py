@@ -52,6 +52,95 @@ class VirtualMachineTests(unittest.TestCase):
         output, _ = execute(source)
         self.assertEqual(output, "42 false false ok!\n")
 
+    def test_ternary_evaluates_only_selected_branch_and_nests(self) -> None:
+        source = """
+        fn main() -> void {
+            int count = 0;
+            bool choose = true;
+            int selected = choose ? (count = count + 1) : (count = count + 10);
+            int nested = choose ? false ? 1 : 2 : 3;
+            println(selected, nested, count);
+        }
+        """
+        output, _ = execute(source)
+        self.assertEqual(output, "1 2 1\n")
+
+    def test_del_clears_local_and_global_slots_before_redeclaration(self) -> None:
+        source = """
+        class Node {}
+        int globalValue = 1;
+        del globalValue;
+        int globalValue = 2;
+        fn discard(Node root) -> Node {
+            Node saved = root;
+            del root;
+            return saved;
+        }
+        fn main() -> void {
+            int localValue = 3;
+            del localValue;
+            int localValue = globalValue + 1;
+            Node node = discard(new Node());
+            println(localValue, node == null);
+        }
+        """
+        program = compile_program(parse(source))
+        main_code = program.functions["main"]
+        self.assertTrue(
+            any(
+                instruction.op is Op.DELETE_LOCAL
+                for instruction in main_code.instructions
+            )
+        )
+        self.assertTrue(
+            any(
+                instruction.op is Op.DELETE_GLOBAL
+                for instruction in program.initializer.instructions
+            )
+        )
+        output = io.StringIO()
+        VirtualMachine(stdout=output).run(program)
+        self.assertEqual(output.getvalue(), "3 false\n")
+
+    def test_switch_falls_through_and_break_targets_nearest_construct(self) -> None:
+        source = """
+        fn main() -> void {
+            int selected = 2, result = 0;
+            switch (selected) {
+                case 1:
+                    result = 10;
+                    break;
+                case 2:
+                    result = 20;
+                    int steps = 0;
+                    while (true) {
+                        steps++;
+                        break;
+                    }
+                    result += steps;
+                case 3:
+                    result += 3;
+                    break;
+                default:
+                    result = 40;
+            }
+
+            int total = 0;
+            for (int i = 0; i < 3; i++) {
+                switch (i) {
+                    case 1:
+                        break;
+                    default:
+                        total += 1;
+                }
+                total += 10;
+            }
+            println(result, total);
+        }
+        """
+        output, _ = execute(source)
+        self.assertEqual(output, "24 32\n")
+
     def test_input_and_output_builtins(self) -> None:
         source = (ROOT / "examples" / "input_output.lum").read_text(encoding="utf-8")
         output, _ = execute(source, "Ada\n")
@@ -182,7 +271,7 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source_path = Path(directory) / "hello.lum"
             source_path.write_text(
-                'fn main() -> void { println("hello"); }\n',
+                'fn main() -> void { println(true ? "hello" : "goodbye"); }\n',
                 encoding="utf-8",
             )
             output = io.StringIO()
@@ -198,12 +287,13 @@ class CliTests(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main([str(source_path), "--ast"]), 0)
-            self.assertIn("FunctionDecl", output.getvalue())
+            self.assertIn("TernaryExpr", output.getvalue())
 
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main([str(source_path), "--bytecode"]), 0)
             self.assertIn("Chunk main", output.getvalue())
+            self.assertIn("JUMP_IF_FALSE", output.getvalue())
 
     def test_reports_compile_errors_to_stderr(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

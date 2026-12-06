@@ -7,10 +7,14 @@ from lumina.ast import (
     AssignExpr,
     BinaryExpr,
     DecrementExpr,
+    DeleteStmt,
     ExprStmt,
     ImportDecl,
     IncrementExpr,
+    SwitchStmt,
+    TernaryExpr,
     VarDecl,
+    VarDeclGroup,
     format_ast,
 )
 from lumina.lexer import LexError, Lexer, TokenType, format_tokens
@@ -87,6 +91,19 @@ class LexerTests(unittest.TestCase):
             ],
         )
 
+    def test_scans_ternary_delimiters(self) -> None:
+        tokens = Lexer("flag ? first : second").scan_tokens()
+        self.assertEqual(
+            [token.type for token in tokens[:-1]],
+            [
+                TokenType.IDENTIFIER,
+                TokenType.QUESTION,
+                TokenType.IDENTIFIER,
+                TokenType.COLON,
+                TokenType.IDENTIFIER,
+            ],
+        )
+
 
 class ParserTests(unittest.TestCase):
     def test_precedence_and_associativity(self) -> None:
@@ -136,6 +153,51 @@ class ParserTests(unittest.TestCase):
             for statement in statements[1:]
         ]
         self.assertEqual(operators, ["*", "/", "%"])
+
+    def test_parses_ternary_precedence_and_nested_branches(self) -> None:
+        program = parse(
+            "bool flag = true; int value = flag || false ? 1 : "
+            "flag ? 2 : 3;"
+        )
+        expression = program.declarations[1].initializer
+        self.assertIsInstance(expression, TernaryExpr)
+        self.assertIsInstance(expression.condition, BinaryExpr)
+        self.assertEqual(expression.condition.operator, "||")
+        self.assertIsInstance(expression.false_branch, TernaryExpr)
+
+    def test_parses_multiple_class_fields_with_one_type(self) -> None:
+        program = parse(
+            "class Node { public int value; public Node left, right; }"
+        )
+        fields = program.declarations[0].fields
+        self.assertEqual([field.name for field in fields], ["value", "left", "right"])
+        self.assertEqual(
+            [field.type_ref.name for field in fields], ["int", "Node", "Node"]
+        )
+
+    def test_parses_del_statement(self) -> None:
+        program = parse("fn main() -> void { int value = 1; del value; }")
+        statement = program.declarations[0].body.statements[1]
+        self.assertIsInstance(statement, DeleteStmt)
+        self.assertEqual(statement.name, "value")
+
+    def test_parses_switch_cases_and_default(self) -> None:
+        program = parse(
+            "fn main() -> void { switch (2) { case 1: break; "
+            "case 1 + 1: println(2); default: break; } }"
+        )
+        statement = program.declarations[0].body.statements[0]
+        self.assertIsInstance(statement, SwitchStmt)
+        self.assertEqual(len(statement.cases), 3)
+        self.assertIsNone(statement.cases[2].value)
+
+    def test_parses_multiple_local_declarations(self) -> None:
+        program = parse("fn main() -> void { int first, second; }")
+        declaration = program.declarations[0].body.statements[0]
+        self.assertIsInstance(declaration, VarDeclGroup)
+        self.assertEqual(
+            [item.name for item in declaration.declarations], ["first", "second"]
+        )
 
     def test_parses_top_level_module_imports(self) -> None:
         program = parse("import math; import string;")
