@@ -4,24 +4,36 @@ from collections.abc import Callable
 
 from lumina.ast import (
     AssignExpr,
+    ArrayLiteralExpr,
     BinaryExpr,
     BlockStmt,
     BreakStmt,
     CallExpr,
+    ClassDecl,
+    ClassField,
+    ClassMethod,
+    CompoundAssignExpr,
     ContinueStmt,
+    ConstructorDecl,
+    DecrementExpr,
     Expr,
     ExprStmt,
     ForStmt,
     FunctionDecl,
     IfStmt,
     ImportDecl,
+    IncrementExpr,
+    IndexExpr,
     LiteralExpr,
     MemberExpr,
     NameExpr,
+    NewExpr,
     Parameter,
     Program,
     ReturnStmt,
     Stmt,
+    SuperExpr,
+    ThisExpr,
     TopLevel,
     TypeRef,
     UnaryExpr,
@@ -88,6 +100,9 @@ class Parser:
                         self.stream.previous(),
                     )
                 declarations.append(self._import_declaration())
+            elif self.stream.match(TokenType.CLASS):
+                seen_declaration = True
+                declarations.append(self._class_declaration())
             elif self.stream.match(TokenType.FN):
                 seen_declaration = True
                 declarations.append(self._function_declaration())
@@ -110,10 +125,103 @@ class Parser:
         self.stream.consume(TokenType.SEMICOLON, "expected ';' after import")
         return ImportDecl(module_name, line=start.line, column=start.column)
 
+    def _class_declaration(self) -> ClassDecl:
+        start = self.stream.previous()
+        name = self.stream.consume(
+            TokenType.IDENTIFIER, "expected class name"
+        ).lexeme
+        superclass = None
+        if self.stream.match(TokenType.EXTENDS):
+            superclass = self.stream.consume(
+                TokenType.IDENTIFIER, "expected superclass name after 'extends'"
+            ).lexeme
+        self.stream.consume(TokenType.LEFT_BRACE, "expected '{' after class name")
+        fields: list[ClassField] = []
+        methods: list[ClassMethod] = []
+        constructor: ConstructorDecl | None = None
+        while not self.stream.check(TokenType.RIGHT_BRACE, TokenType.EOF):
+            visibility_token = self.stream.peek()
+            if self.stream.match(TokenType.PUBLIC):
+                visibility = "public"
+            elif self.stream.match(TokenType.PRIVATE):
+                visibility = "private"
+            else:
+                raise ParseError(
+                    "expected 'public' or 'private' before class member",
+                    visibility_token,
+                )
+            if self.stream.match(TokenType.FN):
+                function = self._function_declaration()
+                methods.append(ClassMethod(function, visibility,
+                    line=function.line, column=function.column))
+            elif (
+                self.stream.check(TokenType.IDENTIFIER)
+                and self.stream.peek().lexeme == name
+                and self.stream.tokens[self.stream.current + 1].type
+                is TokenType.LEFT_PAREN
+            ):
+                if constructor is not None:
+                    raise ParseError("class may declare only one constructor", self.stream.peek())
+                constructor_token = self.stream.advance()
+                self.stream.consume(
+                    TokenType.LEFT_PAREN, "expected '(' after constructor name"
+                )
+                parameters = self._parameters()
+                body = self._block()
+                constructor = ConstructorDecl(
+                    name,
+                    parameters,
+                    body,
+                    visibility,
+                    line=constructor_token.line,
+                    column=constructor_token.column,
+                )
+            else:
+                type_ref = self._type_ref()
+                field_name = self.stream.consume(
+                    TokenType.IDENTIFIER, "expected field name"
+                ).lexeme
+                fields.append(
+                    ClassField(
+                        type_ref,
+                        field_name,
+                        visibility,
+                        line=type_ref.line,
+                        column=type_ref.column,
+                    )
+                )
+                self.stream.consume(
+                    TokenType.SEMICOLON, "expected ';' after class field"
+                )
+        self.stream.consume(TokenType.RIGHT_BRACE, "expected '}' after class body")
+        return ClassDecl(
+            name,
+            superclass,
+            fields,
+            methods,
+            constructor,
+            line=start.line,
+            column=start.column,
+        )
+
     def _function_declaration(self) -> FunctionDecl:
         start = self.stream.previous()
         name = self.stream.consume(TokenType.IDENTIFIER, "expected function name").lexeme
         self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after function name")
+        parameters = self._parameters()
+        self.stream.consume(TokenType.ARROW, "expected '->' before return type")
+        return_type = self._type_ref()
+        body = self._block()
+        return FunctionDecl(
+            name,
+            parameters,
+            return_type,
+            body,
+            line=start.line,
+            column=start.column,
+        )
+
+    def _parameters(self) -> list[Parameter]:
         parameters: list[Parameter] = []
         if not self.stream.check(TokenType.RIGHT_PAREN):
             while True:
@@ -132,20 +240,13 @@ class Parser:
                 if not self.stream.match(TokenType.COMMA):
                     break
         self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after parameters")
-        self.stream.consume(TokenType.ARROW, "expected '->' before return type")
-        return_type = self._type_ref()
-        body = self._block()
-        return FunctionDecl(
-            name,
-            parameters,
-            return_type,
-            body,
-            line=start.line,
-            column=start.column,
-        )
+        return parameters
 
     def _type_ref(self) -> TypeRef:
-        if not self.stream.check(
+        if self.stream.check(TokenType.IDENTIFIER):
+            token = self.stream.advance()
+            name = token.lexeme
+        elif self.stream.check(
             TokenType.TYPE_INT,
             TokenType.TYPE_FLOAT,
             TokenType.TYPE_BOOL,
@@ -153,9 +254,20 @@ class Parser:
             TokenType.TYPE_STRING,
             TokenType.TYPE_VOID,
         ):
+            token = self.stream.advance()
+            name = token.lexeme
+        else:
             raise ParseError("expected data type", self.stream.peek())
-        token = self.stream.advance()
-        return TypeRef(token.lexeme, line=token.line, column=token.column)
+        if self.stream.match(TokenType.LEFT_BRACKET):
+            self.stream.consume(
+                TokenType.RIGHT_BRACKET, "expected ']' in array type"
+            )
+            name += "[]"
+            if self.stream.check(TokenType.LEFT_BRACKET):
+                raise ParseError(
+                    "nested array types are not supported", self.stream.peek()
+                )
+        return TypeRef(name, line=token.line, column=token.column)
 
     def _var_declaration(self, expect_semicolon: bool = True) -> VarDecl:
         start = self.stream.peek()
@@ -290,6 +402,10 @@ class Parser:
             TokenType.TYPE_CHAR,
             TokenType.TYPE_STRING,
             TokenType.TYPE_VOID,
+        ) or (
+            self.stream.check(TokenType.IDENTIFIER)
+            and self.stream.tokens[self.stream.current + 1].type
+            is TokenType.IDENTIFIER
         )
 
     def _expression(self) -> Expr:
@@ -304,6 +420,49 @@ class Parser:
                 value,
                 line=expression.line,
                 column=expression.column,
+            )
+        compound_operators = (
+            (TokenType.PLUS_EQUAL, "+"),
+            (TokenType.MINUS_EQUAL, "-"),
+            (TokenType.STAR_EQUAL, "*"),
+            (TokenType.SLASH_EQUAL, "/"),
+            (TokenType.PERCENT_EQUAL, "%"),
+        )
+        for token_type, binary_operator in compound_operators:
+            if not self.stream.match(token_type):
+                continue
+            operator = self.stream.previous()
+            if not isinstance(expression, (NameExpr, MemberExpr)):
+                raise ParseError(
+                    f"left side of {operator.lexeme!r} must be a variable or field",
+                    operator,
+                )
+            value = self._assignment()
+            if isinstance(expression, MemberExpr):
+                return CompoundAssignExpr(
+                    expression,
+                    binary_operator,
+                    value,
+                    line=operator.line,
+                    column=operator.column,
+                )
+            current_value = NameExpr(
+                expression.name,
+                line=expression.line,
+                column=expression.column,
+            )
+            operation = BinaryExpr(
+                current_value,
+                binary_operator,
+                value,
+                line=operator.line,
+                column=operator.column,
+            )
+            return AssignExpr(
+                expression,
+                operation,
+                line=operator.line,
+                column=operator.column,
             )
         return expression
 
@@ -377,6 +536,16 @@ class Parser:
                     line=dot.line,
                     column=dot.column,
                 )
+            elif self.stream.match(TokenType.LEFT_BRACKET):
+                bracket = self.stream.previous()
+                index = self._expression()
+                self.stream.consume(TokenType.RIGHT_BRACKET, "expected ']' after index")
+                expression = IndexExpr(
+                    expression,
+                    index,
+                    line=bracket.line,
+                    column=bracket.column,
+                )
             elif self.stream.match(TokenType.LEFT_PAREN):
                 arguments: list[Expr] = []
                 if not self.stream.check(TokenType.RIGHT_PAREN):
@@ -393,11 +562,65 @@ class Parser:
                     line=expression.line,
                     column=expression.column,
                 )
+            elif self.stream.match(TokenType.PLUS_PLUS):
+                operator = self.stream.previous()
+                if not isinstance(expression, NameExpr):
+                    raise ParseError(
+                        "left side of '++' must be a variable", operator
+                    )
+                expression = IncrementExpr(
+                    expression,
+                    line=operator.line,
+                    column=operator.column,
+                )
+            elif self.stream.match(TokenType.MINUS_MINUS):
+                operator = self.stream.previous()
+                if not isinstance(expression, NameExpr):
+                    raise ParseError(
+                        "left side of '--' must be a variable", operator
+                    )
+                expression = DecrementExpr(
+                    expression,
+                    line=operator.line,
+                    column=operator.column,
+                )
             else:
                 break
         return expression
 
     def _primary(self) -> Expr:
+        if self.stream.match(TokenType.NEW):
+            start = self.stream.previous()
+            class_name = self.stream.consume(
+                TokenType.IDENTIFIER, "expected class name after 'new'"
+            ).lexeme
+            self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after class name")
+            return NewExpr(
+                class_name,
+                self._arguments(),
+                line=start.line,
+                column=start.column,
+            )
+        if self.stream.match(TokenType.THIS):
+            token = self.stream.previous()
+            return ThisExpr(line=token.line, column=token.column)
+        if self.stream.match(TokenType.SUPER):
+            token = self.stream.previous()
+            return SuperExpr(line=token.line, column=token.column)
+        if self.stream.match(TokenType.LEFT_BRACKET):
+            start = self.stream.previous()
+            elements: list[Expr] = []
+            if not self.stream.check(TokenType.RIGHT_BRACKET):
+                while True:
+                    elements.append(self._expression())
+                    if not self.stream.match(TokenType.COMMA):
+                        break
+            self.stream.consume(TokenType.RIGHT_BRACKET, "expected ']' after array literal")
+            return ArrayLiteralExpr(
+                elements,
+                line=start.line,
+                column=start.column,
+            )
         if self.stream.match(TokenType.FALSE):
             token = self.stream.previous()
             return LiteralExpr(
@@ -439,6 +662,16 @@ class Parser:
             self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after expression")
             return expression
         raise ParseError("expected expression", self.stream.peek())
+
+    def _arguments(self) -> list[Expr]:
+        arguments: list[Expr] = []
+        if not self.stream.check(TokenType.RIGHT_PAREN):
+            while True:
+                arguments.append(self._expression())
+                if not self.stream.match(TokenType.COMMA):
+                    break
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after arguments")
+        return arguments
 
 
 def parse(source: str) -> Program:

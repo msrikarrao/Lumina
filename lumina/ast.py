@@ -35,6 +35,36 @@ class ImportDecl(Node):
 
 
 @dataclass(frozen=True)
+class ClassField(Node):
+    type_ref: TypeRef
+    name: str
+    visibility: str
+
+
+@dataclass(frozen=True)
+class ClassMethod(Node):
+    function: FunctionDecl
+    visibility: str
+
+
+@dataclass(frozen=True)
+class ConstructorDecl(Node):
+    name: str
+    parameters: list[Parameter]
+    body: BlockStmt
+    visibility: str
+
+
+@dataclass(frozen=True)
+class ClassDecl(Node):
+    name: str
+    superclass: str | None
+    fields: list[ClassField]
+    methods: list[ClassMethod]
+    constructor: ConstructorDecl | None
+
+
+@dataclass(frozen=True)
 class VarDecl(Node):
     type_ref: TypeRef
     name: str
@@ -106,6 +136,43 @@ class MemberExpr(Node):
 
 
 @dataclass(frozen=True)
+class ThisExpr(Node):
+    pass
+
+
+@dataclass(frozen=True)
+class SuperExpr(Node):
+    pass
+
+
+@dataclass(frozen=True)
+class NewExpr(Node):
+    class_name: str
+    arguments: list[Expr]
+
+
+@dataclass(frozen=True)
+class ArrayLiteralExpr(Node):
+    elements: list[Expr]
+
+
+@dataclass(frozen=True)
+class IndexExpr(Node):
+    array: Expr
+    index: Expr
+
+
+@dataclass(frozen=True)
+class IncrementExpr(Node):
+    target: Expr
+
+
+@dataclass(frozen=True)
+class DecrementExpr(Node):
+    target: Expr
+
+
+@dataclass(frozen=True)
 class UnaryExpr(Node):
     operator: str
     operand: Expr
@@ -125,6 +192,13 @@ class AssignExpr(Node):
 
 
 @dataclass(frozen=True)
+class CompoundAssignExpr(Node):
+    target: Expr
+    operator: str
+    value: Expr
+
+
+@dataclass(frozen=True)
 class CallExpr(Node):
     callee: Expr
     arguments: list[Expr]
@@ -134,9 +208,17 @@ Expr: TypeAlias = (
     LiteralExpr
     | NameExpr
     | MemberExpr
+    | ThisExpr
+    | SuperExpr
+    | NewExpr
+    | ArrayLiteralExpr
+    | IndexExpr
+    | IncrementExpr
+    | DecrementExpr
     | UnaryExpr
     | BinaryExpr
     | AssignExpr
+    | CompoundAssignExpr
     | CallExpr
 )
 Stmt: TypeAlias = (
@@ -150,7 +232,7 @@ Stmt: TypeAlias = (
     | ReturnStmt
     | ExprStmt
 )
-TopLevel: TypeAlias = ImportDecl | FunctionDecl | Stmt
+TopLevel: TypeAlias = ImportDecl | ClassDecl | FunctionDecl | Stmt
 
 
 @dataclass(frozen=True)

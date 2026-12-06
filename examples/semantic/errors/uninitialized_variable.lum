@@ -1,4 +1,4 @@
 fn main() -> void {
     int count;
-    print(count);
+    println(count);
 }

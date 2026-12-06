@@ -14,6 +14,13 @@ class TokenType(Enum):
     CHAR_LITERAL = auto()
 
     FN = auto()
+    CLASS = auto()
+    NEW = auto()
+    THIS = auto()
+    EXTENDS = auto()
+    SUPER = auto()
+    PUBLIC = auto()
+    PRIVATE = auto()
     CONST = auto()
     IF = auto()
     ELSE = auto()
@@ -36,16 +43,25 @@ class TokenType(Enum):
     RIGHT_PAREN = auto()
     LEFT_BRACE = auto()
     RIGHT_BRACE = auto()
+    LEFT_BRACKET = auto()
+    RIGHT_BRACKET = auto()
     COMMA = auto()
     DOT = auto()
     SEMICOLON = auto()
     COLON = auto()
     ARROW = auto()
     PLUS = auto()
+    PLUS_PLUS = auto()
+    PLUS_EQUAL = auto()
     MINUS = auto()
+    MINUS_MINUS = auto()
+    MINUS_EQUAL = auto()
     STAR = auto()
+    STAR_EQUAL = auto()
     SLASH = auto()
+    SLASH_EQUAL = auto()
     PERCENT = auto()
+    PERCENT_EQUAL = auto()
     BANG = auto()
     BANG_EQUAL = auto()
     EQUAL = auto()
@@ -61,6 +77,13 @@ class TokenType(Enum):
 KEYWORDS: dict[str, TokenType] = {
     "import": TokenType.IMPORT,
     "fn": TokenType.FN,
+    "class": TokenType.CLASS,
+    "new": TokenType.NEW,
+    "this": TokenType.THIS,
+    "extends": TokenType.EXTENDS,
+    "super": TokenType.SUPER,
+    "public": TokenType.PUBLIC,
+    "private": TokenType.PRIVATE,
     "const": TokenType.CONST,
     "if": TokenType.IF,
     "else": TokenType.ELSE,
@@ -85,14 +108,12 @@ _SINGLE_CHAR_TOKENS: dict[str, TokenType] = {
     ")": TokenType.RIGHT_PAREN,
     "{": TokenType.LEFT_BRACE,
     "}": TokenType.RIGHT_BRACE,
+    "[": TokenType.LEFT_BRACKET,
+    "]": TokenType.RIGHT_BRACKET,
     ",": TokenType.COMMA,
     ".": TokenType.DOT,
     ";": TokenType.SEMICOLON,
     ":": TokenType.COLON,
-    "+": TokenType.PLUS,
-    "*": TokenType.STAR,
-    "/": TokenType.SLASH,
-    "%": TokenType.PERCENT,
 }
 
 
@@ -154,10 +175,38 @@ class Lexer:
         if char == "/" and self._match("*"):
             self._block_comment()
             return
-        if char == "-":
+        if char == "/":
             self._add_token(
-                TokenType.ARROW if self._match(">") else TokenType.MINUS
+                TokenType.SLASH_EQUAL if self._match("=") else TokenType.SLASH
             )
+            return
+        if char == "*":
+            self._add_token(
+                TokenType.STAR_EQUAL if self._match("=") else TokenType.STAR
+            )
+            return
+        if char == "%":
+            self._add_token(
+                TokenType.PERCENT_EQUAL if self._match("=") else TokenType.PERCENT
+            )
+            return
+        if char == "-":
+            if self._match(">"):
+                self._add_token(TokenType.ARROW)
+            elif self._match("-"):
+                self._add_token(TokenType.MINUS_MINUS)
+            elif self._match("="):
+                self._add_token(TokenType.MINUS_EQUAL)
+            else:
+                self._add_token(TokenType.MINUS)
+            return
+        if char == "+":
+            if self._match("+"):
+                self._add_token(TokenType.PLUS_PLUS)
+            elif self._match("="):
+                self._add_token(TokenType.PLUS_EQUAL)
+            else:
+                self._add_token(TokenType.PLUS)
             return
         if char in _SINGLE_CHAR_TOKENS:
             self._add_token(_SINGLE_CHAR_TOKENS[char])

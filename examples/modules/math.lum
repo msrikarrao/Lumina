@@ -1,7 +1,7 @@
 import math;
 
 fn main() -> void {
-    print(
+    println(
         math.abs(-7),
         math.abs(-1.5),
         math.min(8, 3),

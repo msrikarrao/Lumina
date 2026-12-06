@@ -1,0 +1,52 @@
+import math;
+import string;
+
+class Sensor {
+    private string label;
+    public float reading;
+    public Sensor(string label, float initialReading) {
+        this.label = label;
+        this.reading = initialReading;
+    }
+    public fn record(float delta) -> void {
+        const float updated = reading + delta;
+        reading = math.max(updated, 0.0);
+    }
+    public fn getReading() -> float {
+        return reading;
+    }
+    public fn describe() -> string {
+        const string head = string.concat(label, " -> ");
+        return string.concat(head, string.toString(reading));
+    }
+}
+
+class ClampedSensor extends Sensor {
+    private float ceiling;
+    public ClampedSensor(string label, float initialReading, float ceiling) {
+        super(label, initialReading);
+        this.ceiling = math.max(ceiling, 0.0);
+    }
+    public fn record(float delta) -> void {
+        super.record(delta);
+        reading = math.min(getReading(), ceiling);
+    }
+}
+fn runBatch(ClampedSensor sensor, int steps, float stepDelta) -> void {
+    for (int i = 0; i < steps; i++) {
+        sensor.record(stepDelta);
+    }
+    const bool atCap = sensor.getReading() >= 50.0;
+    if (atCap) println(string.concat("[CAPPED] ", sensor.describe()));
+    else println(string.concat("[ACTIVE] ", sensor.describe()));
+}
+fn main() -> void {
+    const ClampedSensor tempSensor = new ClampedSensor("temp_01", 20.0, 50.0);
+    runBatch(tempSensor, 4, 12.5);
+    int countdown = 2;
+    while (countdown > 0) {
+        tempSensor.record(-5.0);
+        println(tempSensor.describe());
+        countdown--;
+    }
+}

@@ -12,8 +12,8 @@ fn main() -> void {
 
     int count = 3;
     while (count > 0) {
-        print(count);
+        println(count);
         count = count - 1;
     }
-    print(total);
+    println(total);
 }

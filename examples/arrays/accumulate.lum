@@ -18,5 +18,5 @@ fn main() -> void {
     int[] values = identity([2, 4, 6, 8]);
     int[] empty = emptyValues();
     values[1] = values[1] + 1;
-    print(sum(values), array.len(values), array.len(empty), values);
+    println(sum(values), array.len(values), array.len(empty), values);
 }

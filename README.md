@@ -6,14 +6,79 @@
 
 Lumina is an early, statically typed procedural language. The current Python
 implementation includes a lexer, parser, semantic analyzer, bytecode compiler,
-stack-based VM, and command-line runner. It does not include object-oriented
-features.
+stack-based VM, and command-line runner. It supports procedural code and
+single-dimensional typed arrays, plus classes with single inheritance.
 
 ## Types
 
 Declarations and function parameters use explicit types:
 
 `int`, `float`, `bool`, `char`, `string`, and `void` (function returns only).
+Array types append `[]` to a non-void type, for example `int[]` or
+`string[]`. Nested and `void[]` arrays are not supported. Array literals infer
+their element type, while empty literals require a declared, parameter, or
+return type such as `int[] values = [];`. Read and assign elements with
+`values[index]`; indices must be `int` and out-of-range access is a runtime
+error. A `const` array binding cannot be reassigned or mutated through that
+binding. Arrays share their backing storage when assigned, passed to a function,
+or returned.
+
+Query an array's length with `array.len(values)`; this helper needs no import.
+Use `i++` and `i--` to increment or decrement an `int` or `float` variable by
+one, and `value += amount`, `value -= amount`, `value *= amount`,
+`value /= amount`, or `value %= amount` as shorthand for arithmetic assignment.
+
+## Classes
+
+Classes support public/private fields and methods, constructors named after the
+class, and single inheritance. Instance methods use `fn`, fields are explicitly
+typed, and constructors call parent constructors with `super(...)`:
+
+```lum
+class Account {
+    private int balance;
+    public string owner;
+
+    public Account(string owner, int balance) {
+        this.owner = owner;
+        this.balance = balance;
+    }
+
+    public fn deposit(int amount) -> void {
+        balance += amount;
+    }
+
+    public fn getBalance() -> int {
+        return balance;
+    }
+}
+
+class PremiumAccount extends Account {
+    public PremiumAccount(string owner, int balance) {
+        super(owner, balance);
+    }
+
+    public fn getBaseBalance() -> int {
+        return super.getBalance();
+    }
+}
+
+fn main() -> void {
+    PremiumAccount account = new PremiumAccount("Ada", 10);
+    account.deposit(5);
+    println(account.owner, account.getBaseBalance());
+}
+```
+
+Members require explicit visibility. Private members are accessible only from
+their declaring class; public members are available on instances. Objects are
+reference values, and `const` prevents rebinding or direct field mutation
+through that binding. A class without a constructor has an implicit
+zero-argument constructor. The explicit `this` expression is available only in
+constructors. Methods can refer to their own fields and call their own methods
+without a `this.` prefix. Class-typed variables, fields, parameters, and return
+values may contain `null`; class references compare with `null`, and class-typed
+fields default to `null`. Dereferencing a null reference is a runtime error.
 
 ## Run a program
 
@@ -32,7 +97,11 @@ lumina examples\factorial.lum
 
 The CLI also supports `--tokens`, `--ast`, and `--bytecode` for inspecting a
 `.lum` file. Built-in `math`, `io`, and `string` modules require top-level
-imports, such as `import math;`.
+imports, such as `import math;`. Array operations and `array.len` do not.
+
+`print(...)` writes its arguments on the current line without adding a newline.
+Use `println(...)` to append a newline; it also accepts zero arguments to end
+the current line.
 
 Run the test suite with:
 

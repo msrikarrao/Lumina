@@ -2,7 +2,7 @@ import string;
 
 fn main() -> void {
     string word = string.concat("Lu", "mina");
-    print(
+    println(
         string.len(word),
         string.substr(word, 1, 3),
         string.toInt("42"),

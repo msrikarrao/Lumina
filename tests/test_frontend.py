@@ -3,7 +3,16 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from lumina.ast import BinaryExpr, ImportDecl, VarDecl, format_ast
+from lumina.ast import (
+    AssignExpr,
+    BinaryExpr,
+    DecrementExpr,
+    ExprStmt,
+    ImportDecl,
+    IncrementExpr,
+    VarDecl,
+    format_ast,
+)
 from lumina.lexer import LexError, Lexer, TokenType, format_tokens
 from lumina.parser import ParseError, Parser, parse
 
@@ -48,6 +57,36 @@ class LexerTests(unittest.TestCase):
         )
         self.assertEqual(float_token.literal, 125.0)
 
+    def test_scans_increment_and_arithmetic_compound_operators(self) -> None:
+        tokens = Lexer(
+            "i++ total += value i-- total -= value "
+            "product *= factor quotient /= divisor remainder %= divisor"
+        ).scan_tokens()
+        self.assertEqual(
+            [token.type for token in tokens[:-1]],
+            [
+                TokenType.IDENTIFIER,
+                TokenType.PLUS_PLUS,
+                TokenType.IDENTIFIER,
+                TokenType.PLUS_EQUAL,
+                TokenType.IDENTIFIER,
+                TokenType.IDENTIFIER,
+                TokenType.MINUS_MINUS,
+                TokenType.IDENTIFIER,
+                TokenType.MINUS_EQUAL,
+                TokenType.IDENTIFIER,
+                TokenType.IDENTIFIER,
+                TokenType.STAR_EQUAL,
+                TokenType.IDENTIFIER,
+                TokenType.IDENTIFIER,
+                TokenType.SLASH_EQUAL,
+                TokenType.IDENTIFIER,
+                TokenType.IDENTIFIER,
+                TokenType.PERCENT_EQUAL,
+                TokenType.IDENTIFIER,
+            ],
+        )
+
 
 class ParserTests(unittest.TestCase):
     def test_precedence_and_associativity(self) -> None:
@@ -59,6 +98,44 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expression.operator, "-")
         self.assertEqual(expression.left.operator, "+")
         self.assertEqual(expression.left.right.operator, "*")
+
+    def test_parses_increment_and_add_assign_expressions(self) -> None:
+        program = parse(
+            "fn main() -> void { int i = 0; i++; int total = 0; total += i; }"
+        )
+        increment_statement = program.declarations[0].body.statements[1]
+        self.assertIsInstance(increment_statement, ExprStmt)
+        self.assertIsInstance(increment_statement.expression, IncrementExpr)
+        addition_statement = program.declarations[0].body.statements[3]
+        self.assertIsInstance(addition_statement, ExprStmt)
+        self.assertIsInstance(addition_statement.expression, AssignExpr)
+        self.assertIsInstance(addition_statement.expression.value, BinaryExpr)
+        self.assertEqual(addition_statement.expression.value.operator, "+")
+
+    def test_parses_decrement_and_subtract_assign_expressions(self) -> None:
+        program = parse(
+            "fn main() -> void { int i = 1; i--; int total = 4; total -= i; }"
+        )
+        decrement_statement = program.declarations[0].body.statements[1]
+        self.assertIsInstance(decrement_statement, ExprStmt)
+        self.assertIsInstance(decrement_statement.expression, DecrementExpr)
+        subtraction_statement = program.declarations[0].body.statements[3]
+        self.assertIsInstance(subtraction_statement, ExprStmt)
+        self.assertIsInstance(subtraction_statement.expression, AssignExpr)
+        self.assertIsInstance(subtraction_statement.expression.value, BinaryExpr)
+        self.assertEqual(subtraction_statement.expression.value.operator, "-")
+
+    def test_parses_multiply_divide_and_remainder_assignments(self) -> None:
+        program = parse(
+            "fn main() -> void { "
+            "int value = 12; value *= 2; value /= 3; value %= 5; }"
+        )
+        statements = program.declarations[0].body.statements
+        operators = [
+            statement.expression.value.operator
+            for statement in statements[1:]
+        ]
+        self.assertEqual(operators, ["*", "/", "%"])
 
     def test_parses_top_level_module_imports(self) -> None:
         program = parse("import math; import string;")

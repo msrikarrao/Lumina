@@ -1,26 +1,35 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 
 from lumina.ast import (
     AssignExpr,
+    ArrayLiteralExpr,
     BinaryExpr,
     BlockStmt,
     BreakStmt,
     CallExpr,
+    ClassDecl,
+    CompoundAssignExpr,
     ContinueStmt,
+    DecrementExpr,
     Expr,
     ExprStmt,
     ForStmt,
     FunctionDecl,
     IfStmt,
+    IncrementExpr,
+    IndexExpr,
     LiteralExpr,
     MemberExpr,
     NameExpr,
+    NewExpr,
     Program,
     ReturnStmt,
     Stmt,
+    SuperExpr,
+    ThisExpr,
     UnaryExpr,
     VarDecl,
     WhileStmt,
@@ -54,13 +63,23 @@ class Op(Enum):
     JUMP_IF_TRUE = auto()
     CALL = auto()
     CALL_MODULE = auto()
+    ARRAY_BUILD = auto()
+    ARRAY_GET = auto()
+    ARRAY_SET = auto()
+    NEW_OBJECT = auto()
+    GET_FIELD = auto()
+    SET_FIELD = auto()
+    CALL_METHOD = auto()
+    SUPER_CALL = auto()
+    INCREMENT = auto()
+    DECREMENT = auto()
     RETURN = auto()
 
 
 @dataclass(frozen=True)
 class Instruction:
     op: Op
-    operand: int | tuple[str, int] | tuple[str, str, int] | None = None
+    operand: int | str | tuple[str, int] | tuple[str, str, int] | None = None
     line: int | None = None
     column: int | None = None
 
@@ -79,6 +98,10 @@ class BytecodeProgram:
     global_names: list[str]
     functions: dict[str, CodeChunk]
     initializer: CodeChunk
+    class_fields: dict[str, dict[str, str]] = field(default_factory=dict)
+    class_parents: dict[str, str | None] = field(default_factory=dict)
+    class_methods: dict[str, dict[str, str]] = field(default_factory=dict)
+    class_constructors: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -94,6 +117,8 @@ class BytecodeCompiler:
         self.global_names: list[str] = []
         self.global_slots: dict[str, int] = {}
         self.functions: dict[str, CodeChunk] = {}
+        self.current_class: str | None = None
+        self._class_declarations: list[ClassDecl] = []
         self.instructions: list[Instruction] = []
         self.scopes: list[dict[str, int]] = []
         self.local_count = 0
@@ -105,7 +130,6 @@ class BytecodeCompiler:
         self.global_names = []
         self.global_slots = {}
         self.functions = {}
-
         for declaration in checked_program.declarations:
             if isinstance(declaration, VarDecl):
                 self.global_slots[declaration.name] = len(self.global_names)
@@ -117,12 +141,162 @@ class BytecodeCompiler:
             for declaration in checked_program.declarations
             if isinstance(declaration, FunctionDecl)
         }
+        class_fields, class_parents, class_methods, class_constructors = (
+            self._compile_classes(checked_program.declarations, functions)
+        )
         return BytecodeProgram(
             self.constants,
             self.global_names,
             functions,
             initializer,
+            class_fields,
+            class_parents,
+            class_methods,
+            class_constructors,
         )
+
+    def _compile_classes(
+        self, declarations: list[object], functions: dict[str, CodeChunk]
+    ) -> tuple[
+        dict[str, dict[str, str]],
+        dict[str, str | None],
+        dict[str, dict[str, str]],
+        dict[str, str],
+    ]:
+        classes = [
+            declaration
+            for declaration in declarations
+            if isinstance(declaration, ClassDecl)
+        ]
+        self._class_declarations = classes
+        class_fields: dict[str, dict[str, str]] = {}
+        class_parents = {
+            declaration.name: declaration.superclass for declaration in classes
+        }
+        class_methods: dict[str, dict[str, str]] = {}
+        class_constructors: dict[str, str] = {}
+
+        def compile_class(class_decl: ClassDecl) -> None:
+            if class_decl.name in class_fields:
+                return
+            fields = (
+                dict(class_fields[class_decl.superclass])
+                if class_decl.superclass is not None
+                else {}
+            )
+            fields.update(
+                (item.name, item.type_ref.name) for item in class_decl.fields
+            )
+            class_fields[class_decl.name] = fields
+            methods = (
+                dict(class_methods[class_decl.superclass])
+                if class_decl.superclass is not None
+                else {}
+            )
+            for method in class_decl.methods:
+                key = f"{class_decl.name}.{method.function.name}"
+                functions[key] = self._compile_class_function(
+                    method.function, class_decl.name
+                )
+                methods[method.function.name] = key
+            class_methods[class_decl.name] = methods
+            constructor_key = f"{class_decl.name}.__init__"
+            functions[constructor_key] = self._compile_constructor(class_decl)
+            class_constructors[class_decl.name] = constructor_key
+
+        pending = list(classes)
+        while pending:
+            ready = next(
+                (
+                    declaration
+                    for declaration in pending
+                    if declaration.superclass is None
+                    or declaration.superclass in class_fields
+                ),
+                None,
+            )
+            if ready is None:
+                raise ValueError("unvalidated class inheritance")
+            compile_class(ready)
+            pending.remove(ready)
+        return class_fields, class_parents, class_methods, class_constructors
+
+    def _compile_class_function(
+        self, function: FunctionDecl, class_name: str
+    ) -> CodeChunk:
+        self._begin_chunk()
+        self.current_class = class_name
+        self.scopes.append({})
+        try:
+            self._declare_local("this")
+            for parameter in function.parameters:
+                self._declare_local(parameter.name)
+            for statement in function.body.statements:
+                self._compile_statement(statement)
+            self._emit(Op.CONSTANT, self._add_constant(None), function)
+            self._emit(Op.RETURN, node=function)
+            return self._finish_chunk(
+                f"{class_name}.{function.name}", len(function.parameters) + 1
+            )
+        finally:
+            self.scopes.clear()
+            self.loops.clear()
+            self.current_class = None
+
+    def _compile_constructor(self, class_decl: ClassDecl) -> CodeChunk:
+        self._begin_chunk()
+        self.current_class = class_decl.name
+        self.scopes.append({})
+        try:
+            self._declare_local("this")
+            constructor = class_decl.constructor
+            if constructor is not None:
+                for parameter in constructor.parameters:
+                    self._declare_local(parameter.name)
+                has_super = bool(
+                    constructor.body.statements
+                    and isinstance(constructor.body.statements[0], ExprStmt)
+                    and isinstance(
+                        constructor.body.statements[0].expression, CallExpr
+                    )
+                    and isinstance(
+                        constructor.body.statements[0].expression.callee, SuperExpr
+                    )
+                )
+                if class_decl.superclass is not None and not has_super:
+                    self._emit(Op.LOAD_LOCAL, 0, constructor)
+                    self._emit(
+                        Op.SUPER_CALL,
+                        (class_decl.superclass, "__init__", 0),
+                        constructor,
+                    )
+                    self._emit(Op.POP, node=constructor)
+                for statement in constructor.body.statements:
+                    self._compile_statement(statement)
+                name = constructor.name
+                parameter_count = len(constructor.parameters) + 1
+                node: object = constructor
+            else:
+                if class_decl.superclass is not None:
+                    self._emit(Op.LOAD_LOCAL, 0, class_decl)
+                    self._emit(
+                        Op.SUPER_CALL,
+                        (class_decl.superclass, "__init__", 0),
+                        class_decl,
+                    )
+                    self._emit(Op.POP, node=class_decl)
+                name = class_decl.name
+                parameter_count = 1
+                node = class_decl
+            self._emit(Op.CONSTANT, self._add_constant(None), node)
+            self._emit(Op.RETURN, node=node)
+            return self._finish_chunk(
+                f"{class_decl.name}.__init__", parameter_count
+            )
+        finally:
+            self.scopes.clear()
+            self.loops.clear()
+            self.current_class = None
 
     def _compile_initializer(self, program: Program) -> CodeChunk:
         self._begin_chunk()
@@ -282,24 +456,146 @@ class BytecodeCompiler:
             )
             return
         if isinstance(expression, NameExpr):
-            kind, slot = self._resolve_name(expression.name)
-            self._emit(
-                Op.LOAD_LOCAL if kind == "local" else Op.LOAD_GLOBAL,
-                slot,
-                expression,
-            )
+            resolved = self._resolve_name_optional(expression.name)
+            if resolved is not None:
+                kind, slot = resolved
+                self._emit(
+                    Op.LOAD_LOCAL if kind == "local" else Op.LOAD_GLOBAL,
+                    slot,
+                    expression,
+                )
+            elif self._class_field_exists(self.current_class, expression.name):
+                self._emit(Op.LOAD_LOCAL, 0, expression)
+                self._emit(Op.GET_FIELD, expression.name, expression)
+            else:
+                raise ValueError(f"unresolved variable {expression.name!r}")
             return
         if isinstance(expression, AssignExpr):
+            if isinstance(expression.target, MemberExpr):
+                self._compile_expression(expression.target.object)
+                self._compile_expression(expression.value)
+                self._emit(Op.SET_FIELD, expression.target.name, expression)
+                return
+            if isinstance(expression.target, IndexExpr):
+                self._compile_expression(expression.target.array)
+                self._compile_expression(expression.target.index)
+                self._compile_expression(expression.value)
+                self._emit(Op.ARRAY_SET, node=expression)
+                return
             if not isinstance(expression.target, NameExpr):
                 raise ValueError("unvalidated assignment target")
-            self._compile_expression(expression.value)
+            resolved = self._resolve_name_optional(expression.target.name)
+            if resolved is not None:
+                self._compile_expression(expression.value)
+                self._emit(Op.DUP, node=expression)
+                kind, slot = resolved
+                self._emit(
+                    Op.STORE_LOCAL if kind == "local" else Op.STORE_GLOBAL,
+                    slot,
+                    expression,
+                )
+            elif self._class_field_exists(
+                self.current_class, expression.target.name
+            ):
+                self._emit(Op.LOAD_LOCAL, 0, expression)
+                self._compile_expression(expression.value)
+                self._emit(Op.SET_FIELD, expression.target.name, expression)
+            else:
+                raise ValueError(
+                    f"unresolved assignment target {expression.target.name!r}"
+                )
+            return
+        if isinstance(expression, CompoundAssignExpr):
+            if not isinstance(expression.target, MemberExpr):
+                raise ValueError("unvalidated compound field assignment")
+            self._compile_expression(expression.target.object)
             self._emit(Op.DUP, node=expression)
-            kind, slot = self._resolve_name(expression.target.name)
+            self._emit(Op.GET_FIELD, expression.target.name, expression)
+            self._compile_expression(expression.value)
+            operation = {
+                "+": Op.ADD,
+                "-": Op.SUBTRACT,
+                "*": Op.MULTIPLY,
+                "/": Op.DIVIDE,
+                "%": Op.MODULO,
+            }[expression.operator]
+            self._emit(operation, node=expression)
+            self._emit(Op.SET_FIELD, expression.target.name, expression)
+            return
+        if isinstance(expression, ArrayLiteralExpr):
+            for element in expression.elements:
+                self._compile_expression(element)
+            self._emit(Op.ARRAY_BUILD, len(expression.elements), expression)
+            return
+        if isinstance(expression, IndexExpr):
+            self._compile_expression(expression.array)
+            self._compile_expression(expression.index)
+            self._emit(Op.ARRAY_GET, node=expression)
+            return
+        if isinstance(expression, MemberExpr):
+            self._compile_expression(expression.object)
+            self._emit(Op.GET_FIELD, expression.name, expression)
+            return
+        if isinstance(expression, ThisExpr):
+            self._emit(Op.LOAD_LOCAL, 0, expression)
+            return
+        if isinstance(expression, SuperExpr):
+            raise ValueError("unvalidated super expression")
+        if isinstance(expression, NewExpr):
+            for argument in expression.arguments:
+                self._compile_expression(argument)
             self._emit(
-                Op.STORE_LOCAL if kind == "local" else Op.STORE_GLOBAL,
-                slot,
+                Op.NEW_OBJECT,
+                (expression.class_name, len(expression.arguments)),
                 expression,
             )
+            self._emit(Op.POP, node=expression)
+            return
+        if isinstance(expression, IncrementExpr):
+            if not isinstance(expression.target, NameExpr):
+                raise ValueError("unvalidated increment target")
+            resolved = self._resolve_name_optional(expression.target.name)
+            if resolved is None and self._class_field_exists(
+                self.current_class, expression.target.name
+            ):
+                self._emit(Op.LOAD_LOCAL, 0, expression)
+                self._emit(Op.DUP, node=expression)
+                self._emit(Op.GET_FIELD, expression.target.name, expression)
+                self._emit(Op.INCREMENT, node=expression)
+                self._emit(Op.SET_FIELD, expression.target.name, expression)
+                return
+            if resolved is None:
+                raise ValueError("unresolved increment target")
+            kind, slot = resolved
+            load_op = Op.LOAD_LOCAL if kind == "local" else Op.LOAD_GLOBAL
+            store_op = Op.STORE_LOCAL if kind == "local" else Op.STORE_GLOBAL
+            self._emit(load_op, slot, expression)
+            self._emit(Op.INCREMENT, node=expression)
+            self._emit(Op.DUP, node=expression)
+            self._emit(store_op, slot, expression)
+            return
+        if isinstance(expression, DecrementExpr):
+            if not isinstance(expression.target, NameExpr):
+                raise ValueError("unvalidated decrement target")
+            resolved = self._resolve_name_optional(expression.target.name)
+            if resolved is None and self._class_field_exists(
+                self.current_class, expression.target.name
+            ):
+                self._emit(Op.LOAD_LOCAL, 0, expression)
+                self._emit(Op.DUP, node=expression)
+                self._emit(Op.GET_FIELD, expression.target.name, expression)
+                self._emit(Op.DECREMENT, node=expression)
+                self._emit(Op.SET_FIELD, expression.target.name, expression)
+                return
+            if resolved is None:
+                raise ValueError("unresolved decrement target")
+            kind, slot = resolved
+            load_op = Op.LOAD_LOCAL if kind == "local" else Op.LOAD_GLOBAL
+            store_op = Op.STORE_LOCAL if kind == "local" else Op.STORE_GLOBAL
+            self._emit(load_op, slot, expression)
+            self._emit(Op.DECREMENT, node=expression)
+            self._emit(Op.DUP, node=expression)
+            self._emit(store_op, slot, expression)
             return
         if isinstance(expression, UnaryExpr):
             self._compile_expression(expression.operand)
@@ -313,18 +609,66 @@ class BytecodeCompiler:
             self._compile_binary(expression)
             return
         if isinstance(expression, CallExpr):
-            for argument in expression.arguments:
-                self._compile_expression(argument)
             if isinstance(expression.callee, NameExpr):
+                if (
+                    self.current_class is not None
+                    and self._class_method_exists(
+                        self.current_class, expression.callee.name
+                    )
+                ):
+                    self._emit(Op.LOAD_LOCAL, 0, expression)
+                    for argument in expression.arguments:
+                        self._compile_expression(argument)
+                    self._emit(
+                        Op.CALL_METHOD,
+                        (expression.callee.name, len(expression.arguments)),
+                        expression,
+                    )
+                    return
+                for argument in expression.arguments:
+                    self._compile_expression(argument)
                 self._emit(
                     Op.CALL,
                     (expression.callee.name, len(expression.arguments)),
                     expression,
                 )
-            elif (
-                isinstance(expression.callee, MemberExpr)
-                and isinstance(expression.callee.object, NameExpr)
+            elif isinstance(expression.callee, SuperExpr):
+                if self.current_class is None:
+                    raise ValueError("unvalidated super constructor call")
+                parent = self._class_parent(self.current_class)
+                if parent is None:
+                    raise ValueError("unvalidated superclass constructor call")
+                self._emit(Op.LOAD_LOCAL, 0, expression)
+                for argument in expression.arguments:
+                    self._compile_expression(argument)
+                self._emit(
+                    Op.SUPER_CALL,
+                    (parent, "__init__", len(expression.arguments)),
+                    expression,
+                )
+            elif isinstance(expression.callee, MemberExpr) and isinstance(
+                expression.callee.object, SuperExpr
             ):
+                if self.current_class is None:
+                    raise ValueError("unvalidated super method call")
+                parent = self._class_parent(self.current_class)
+                if parent is None:
+                    raise ValueError("unvalidated super method call")
+                self._emit(Op.LOAD_LOCAL, 0, expression)
+                for argument in expression.arguments:
+                    self._compile_expression(argument)
+                self._emit(
+                    Op.SUPER_CALL,
+                    (parent, expression.callee.name, len(expression.arguments)),
+                    expression,
+                )
+            elif isinstance(expression.callee, MemberExpr) and isinstance(
+                expression.callee.object, NameExpr
+            ) and expression.callee.object.name in {
+                "math", "io", "string", "array"
+            }:
+                for argument in expression.arguments:
+                    self._compile_expression(argument)
                 self._emit(
                     Op.CALL_MODULE,
                     (
@@ -334,12 +678,66 @@ class BytecodeCompiler:
                     ),
                     expression,
                 )
+            elif isinstance(expression.callee, MemberExpr):
+                self._compile_expression(expression.callee.object)
+                for argument in expression.arguments:
+                    self._compile_expression(argument)
+                self._emit(
+                    Op.CALL_METHOD,
+                    (expression.callee.name, len(expression.arguments)),
+                    expression,
+                )
             else:
                 raise ValueError("unvalidated call target")
             return
-        if isinstance(expression, MemberExpr):
-            raise ValueError("unvalidated module member value")
         raise ValueError(f"unsupported expression: {type(expression).__name__}")
+
+    def _class_parent(self, class_name: str) -> str | None:
+        for declaration in self._class_declarations:
+            if declaration.name == class_name:
+                return declaration.superclass
+        return None
+
+    def _class_field_exists(
+        self, class_name: str | None, field_name: str
+    ) -> bool:
+        if class_name is None:
+            return False
+        declaration = next(
+            (
+                item
+                for item in self._class_declarations
+                if item.name == class_name
+            ),
+            None,
+        )
+        if declaration is None:
+            return False
+        if any(item.name == field_name for item in declaration.fields):
+            return True
+        return self._class_field_exists(declaration.superclass, field_name)
+
+    def _class_method_exists(
+        self, class_name: str, method_name: str
+    ) -> bool:
+        declaration = next(
+            (
+                item
+                for item in self._class_declarations
+                if item.name == class_name
+            ),
+            None,
+        )
+        if declaration is None:
+            return False
+        if any(
+            item.function.name == method_name for item in declaration.methods
+        ):
+            return True
+        return (
+            declaration.superclass is not None
+            and self._class_method_exists(declaration.superclass, method_name)
+        )
 
     def _compile_binary(self, expression: BinaryExpr) -> None:
         if expression.operator == "&&":
@@ -383,12 +781,18 @@ class BytecodeCompiler:
         return slot
 
     def _resolve_name(self, name: str) -> tuple[str, int]:
+        resolved = self._resolve_name_optional(name)
+        if resolved is not None:
+            return resolved
+        raise ValueError(f"unresolved variable {name!r} in checked AST")
+
+    def _resolve_name_optional(self, name: str) -> tuple[str, int] | None:
         for scope in reversed(self.scopes):
             if name in scope:
                 return "local", scope[name]
         if name in self.global_slots:
             return "global", self.global_slots[name]
-        raise ValueError(f"unresolved variable {name!r} in checked AST")
+        return None
 
     def _add_constant(self, value: object) -> int:
         self.constants.append(value)
@@ -397,7 +801,7 @@ class BytecodeCompiler:
     def _emit(
         self,
         op: Op,
-        operand: int | tuple[str, int] | tuple[str, str, int] | None = None,
+        operand: int | str | tuple[str, int] | tuple[str, str, int] | None = None,
         node: object | None = None,
     ) -> int:
         line = getattr(node, "line", None)

@@ -1,0 +1,68 @@
+import math;
+import io;
+import string;
+
+class Account {
+    private int balance;
+    public string owner;
+
+    public Account(string owner, int balance) {
+        this.owner = owner;
+        this.balance = balance;
+    }
+
+    public fn deposit(int amount) -> void {
+        balance += amount;
+    }
+
+    public fn getBalance() -> int {
+        return balance;
+    }
+
+    public fn label() -> string {
+        return string.concat(owner, "!");
+    }
+
+    public fn labelLength() -> int {
+        return string.len(label());
+    }
+
+    public fn saveLabel(string path) -> void {
+        io.writeFile(path, label());
+    }
+}
+
+class PremiumAccount extends Account {
+    private float rate;
+
+    public PremiumAccount(string owner, int balance, float rate) {
+        super(owner, balance);
+        this.rate = rate;
+    }
+
+    public fn getBalance() -> int {
+        return super.getBalance() + math.abs(2);
+    }
+
+    public fn applyBonus() -> void {
+        deposit(3);
+    }
+
+    public fn getRate() -> float {
+        return rate;
+    }
+}
+
+fn main() -> void {
+    PremiumAccount account = new PremiumAccount("Ada", 10, 1.5);
+    account.applyBonus();
+    account.deposit(4);
+    account.saveLabel("account-label.txt");
+    println(
+        account.owner,
+        io.readFile("account-label.txt"),
+        account.getBalance(),
+        math.sqrt(account.getRate()),
+        account.labelLength()
+    );
+}

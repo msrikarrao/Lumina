@@ -1,8 +1,20 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
+
+if __package__ in {None, ""}:
+    package_directory = os.path.dirname(os.path.abspath(__file__))
+    project_directory = os.path.dirname(package_directory)
+    sys.path[:] = [
+        path
+        for path in sys.path
+        if os.path.abspath(path or os.curdir) != package_directory
+    ]
+    if project_directory not in sys.path:
+        sys.path.insert(0, project_directory)
 
 from lumina.ast import format_ast
 from lumina.bytecode import compile_program, format_bytecode

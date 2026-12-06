@@ -1,4 +1,4 @@
 fn main() -> void {
     string name = input("Enter your name: ");
-    print("Hello, " + name);
+    println("Hello, " + name);
 }

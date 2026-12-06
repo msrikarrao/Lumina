@@ -3,5 +3,5 @@ fn add(int left, int right) -> int {
 }
 
 fn main() -> void {
-    print(add(1));
+    println(add(1));
 }

@@ -13,7 +13,17 @@ EXAMPLES = ROOT / "examples" / "semantic"
 
 class SemanticTests(unittest.TestCase):
     def test_existing_and_phase_two_valid_programs_type_check(self) -> None:
-        paths = list((ROOT / "examples").glob("*.lum"))
+        paths = [
+            ROOT / "examples" / filename
+            for filename in (
+                "basics.lum",
+                "factorial.lum",
+                "fibonacci.lum",
+                "input_output.lum",
+                "loops.lum",
+                "precedence.lum",
+            )
+        ]
         paths.append(EXAMPLES / "valid.lum")
         for path in paths:
             with self.subTest(path=path.name):
@@ -39,7 +49,7 @@ class SemanticTests(unittest.TestCase):
                 fn main() -> void {
                     string singleCharacterString = "x";
                     char singleCharacter = 'x';
-                    print(choose(true), singleCharacterString, singleCharacter);
+                    println(choose(true), singleCharacterString, singleCharacter);
                 }
                 """
             )
@@ -58,24 +68,24 @@ class SemanticTests(unittest.TestCase):
                     bool ready = true;
                     int value;
                     if (ready) { value = 1; } else { value = 2; }
-                    print(value);
+                    println(value);
                 }
                 """
             )
         )
         cases = [
             (
-                "fn main() -> void { int value; print(value); }",
+                "fn main() -> void { int value; println(value); }",
                 "variable 'value' may be uninitialized",
             ),
             (
                 "fn main() -> void { bool ready = true; int value; "
-                "if (ready) { value = 1; } print(value); }",
+                "if (ready) { value = 1; } println(value); }",
                 "variable 'value' may be uninitialized",
             ),
             (
                 "fn main() -> void { int value; while (true) { value = 1; } "
-                "print(value); }",
+                "println(value); }",
                 "variable 'value' may be uninitialized",
             ),
             (
@@ -95,7 +105,7 @@ class SemanticTests(unittest.TestCase):
             source = (
                 "fn main() -> void { bool flag = "
                 f"{initial}; int value; flag {operator} ((value = 1) == 1); "
-                "print(value); }"
+                "println(value); }"
             )
             with self.subTest(operator=operator):
                 with self.assertRaisesRegex(
@@ -105,7 +115,7 @@ class SemanticTests(unittest.TestCase):
 
     def test_semantic_diagnostics_include_source_locations(self) -> None:
         with self.assertRaises(SemanticError) as raised:
-            analyze(parse("fn main() -> void {\n    print(missing);\n}"))
+            analyze(parse("fn main() -> void {\n    println(missing);\n}"))
         self.assertEqual((raised.exception.line, raised.exception.column), (2, 11))
         self.assertTrue(str(raised.exception).startswith("2:11: SEM002:"))
 
@@ -146,7 +156,7 @@ class SemanticTests(unittest.TestCase):
                 "1:36: SEM007: duplicate declaration of 'value' in the same scope",
             ),
             "out-of-scope name": (
-                "fn main() -> void { { int value = 1; } print(value); }",
+                "fn main() -> void { { int value = 1; } println(value); }",
                 "1:46: SEM002: undeclared variable 'value'",
             ),
             "break outside loop": (

@@ -46,7 +46,7 @@ class ModuleTests(unittest.TestCase):
                 "fn main() -> void { "
                 f' string contents = io.readFile("{source_input}"); '
                 f' io.writeFile("{source_output}", contents); '
-                ' print(string.concat("copied ", string.toString(string.len(contents)))); '
+                ' println(string.concat("copied ", string.toString(string.len(contents)))); '
                 "}"
             )
             expected = (
@@ -82,7 +82,7 @@ class ModuleTests(unittest.TestCase):
                 "arguments to math.sqrt: expected (float), got (int)",
             ),
             "member value": (
-                "import math; fn main() -> void { print(math.abs); }",
+                "import math; fn main() -> void { println(math.abs); }",
                 "module members must be called",
             ),
             "unknown import": (
@@ -103,11 +103,11 @@ class ModuleTests(unittest.TestCase):
     def test_conversion_and_math_domain_failures_are_runtime_errors(self) -> None:
         cases = (
             (
-                'import string; fn main() -> void { print(string.toInt("not a number")); }',
+                'import string; fn main() -> void { println(string.toInt("not a number")); }',
                 "string.toInt cannot convert",
             ),
             (
-                "import math; fn main() -> void { print(math.sqrt(-1.0)); }",
+                "import math; fn main() -> void { println(math.sqrt(-1.0)); }",
                 "math.sqrt domain error",
             ),
         )
@@ -119,7 +119,7 @@ class ModuleTests(unittest.TestCase):
 
     def test_file_failures_are_reported_as_runtime_errors(self) -> None:
         with self.assertRaisesRegex(LuminaRuntimeError, "io.readFile failed"):
-            execute('import io; fn main() -> void { print(io.readFile("missing-file.lum")); }')
+            execute('import io; fn main() -> void { println(io.readFile("missing-file.lum")); }')
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory)).replace("\\", "\\\\")
             source = f'import io; fn main() -> void {{ io.writeFile("{path}", "data"); }}'

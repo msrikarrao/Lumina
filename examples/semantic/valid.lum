@@ -10,12 +10,12 @@ fn main() -> void {
     string optionalLabel = null;
     {
         int globalCount = 4;
-        print(globalCount);
+        println(globalCount);
     }
     if (identity(globalCount) == 2) {
-        print(label + optionalLabel);
-        print(marker);
+        println(label + optionalLabel);
+        println(marker);
     } else {
-        print("unexpected");
+        println("unexpected");
     }
 }

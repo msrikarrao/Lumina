@@ -6,10 +6,10 @@ fn main() -> void {
     bool valid = answer == 42 && true;
 
     if (valid) {
-        print(label);
-        print(marker);
-        print(ratio);
+        println(label);
+        println(marker);
+        println(ratio);
     } else {
-        print("not ready");
+        println("not ready");
     }
 }

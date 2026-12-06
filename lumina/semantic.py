@@ -5,24 +5,34 @@ from typing import NoReturn
 
 from lumina.ast import (
     AssignExpr,
+    ArrayLiteralExpr,
     BinaryExpr,
     BlockStmt,
     BreakStmt,
     CallExpr,
+    ClassDecl,
+    ClassField,
+    CompoundAssignExpr,
     ContinueStmt,
+    DecrementExpr,
     Expr,
     ExprStmt,
     ForStmt,
     FunctionDecl,
     IfStmt,
     ImportDecl,
+    IncrementExpr,
+    IndexExpr,
     LiteralExpr,
     MemberExpr,
     NameExpr,
+    NewExpr,
     Node,
     Program,
     ReturnStmt,
     Stmt,
+    SuperExpr,
+    ThisExpr,
     TopLevel,
     TypeRef,
     UnaryExpr,
@@ -34,7 +44,8 @@ _VALUE_TYPES = {"int", "float", "bool", "char", "string"}
 _ALL_TYPES = _VALUE_TYPES | {"void"}
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
-_MODULE_NAMES = {"math", "io", "string"}
+_MODULE_NAMES = {"math", "io", "string", "array"}
+_ARRAY_ELEMENT_TYPES = _VALUE_TYPES
 
 
 @dataclass(frozen=True)
@@ -48,6 +59,30 @@ class VariableSymbol:
 class FunctionSymbol:
     parameter_types: tuple[str, ...]
     return_type: str
+
+
+@dataclass(frozen=True)
+class FieldSymbol:
+    type_name: str
+    visibility: str
+    owner: str
+
+
+@dataclass(frozen=True)
+class MethodSymbol:
+    parameter_types: tuple[str, ...]
+    return_type: str
+    visibility: str
+    owner: str
+
+
+@dataclass
+class ClassSymbol:
+    superclass: str | None
+    fields: dict[str, FieldSymbol]
+    methods: dict[str, MethodSymbol]
+    constructor: tuple[tuple[str, ...], str] | None = None
+    constructor_visibility: str = "public"
 
 
 @dataclass(frozen=True)
@@ -90,6 +125,12 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
             NativeSignature(("string",), "string"),
         ),
     },
+    "array": {
+        "len": tuple(
+            NativeSignature((f"{element_type}[]",), "int")
+            for element_type in sorted(_ARRAY_ELEMENT_TYPES)
+        ),
+    },
 }
 
 
@@ -113,28 +154,35 @@ class SemanticAnalyzer:
     def __init__(self) -> None:
         self.scopes: list[dict[str, VariableSymbol]] = []
         self.functions: dict[str, FunctionSymbol] = {}
+        self.classes: dict[str, ClassSymbol] = {}
         self.imported_modules: set[str] = set()
         self.current_return_type: str | None = None
         self.loop_depth = 0
         self.initialized: set[int] = set()
         self.global_initialized: set[int] = set()
         self.next_symbol_id = 0
+        self.current_class: str | None = None
+        self.in_constructor = False
 
     def analyze(self, program: Program) -> Program:
         self.scopes = [{}]
         self.functions = {}
+        self.classes = {}
         self.imported_modules = set()
         self.current_return_type = None
         self.loop_depth = 0
         self.initialized = set()
         self.global_initialized = set()
         self.next_symbol_id = 0
+        self.current_class = None
+        self.in_constructor = False
+        self._declare_classes(program.declarations)
         self._declare_top_level(program.declarations)
 
         for declaration in program.declarations:
             if isinstance(declaration, VarDecl):
                 self._check_variable(declaration, already_declared=True)
-            elif not isinstance(declaration, (FunctionDecl, ImportDecl)):
+            elif not isinstance(declaration, (FunctionDecl, ImportDecl, ClassDecl)):
                 self._fail(
                     "SEM008",
                     "only functions and variables are allowed at top level",
@@ -145,7 +193,254 @@ class SemanticAnalyzer:
         for declaration in program.declarations:
             if isinstance(declaration, FunctionDecl):
                 self._check_function(declaration)
+            elif isinstance(declaration, ClassDecl):
+                self._check_class_bodies(declaration)
         return program
+
+    def _declare_classes(self, declarations: list[TopLevel]) -> None:
+        class_declarations = [
+            declaration
+            for declaration in declarations
+            if isinstance(declaration, ClassDecl)
+        ]
+        for declaration in class_declarations:
+            if declaration.name in _MODULE_NAMES | {"print", "println", "input"}:
+                self._fail(
+                    "SEM007",
+                    f"class name {declaration.name!r} is reserved",
+                    declaration,
+                )
+            if declaration.name in self.classes:
+                self._fail(
+                    "SEM007",
+                    f"duplicate class {declaration.name!r}",
+                    declaration,
+                )
+            self.classes[declaration.name] = ClassSymbol(
+                declaration.superclass, {}, {}
+            )
+        for declaration in class_declarations:
+            if declaration.superclass is not None:
+                if declaration.superclass not in self.classes:
+                    self._fail(
+                        "SEM009",
+                        f"unknown superclass {declaration.superclass!r}",
+                        declaration,
+                    )
+                if declaration.superclass == declaration.name:
+                    self._fail("SEM009", "class cannot extend itself", declaration)
+            info = self.classes[declaration.name]
+            for field in declaration.fields:
+                if field.name in info.fields:
+                    self._fail(
+                        "SEM007",
+                        f"duplicate field {field.name!r} in class "
+                        f"{declaration.name!r}",
+                        field,
+                    )
+                type_name = self._checked_type(field.type_ref, allow_void=False)
+                info.fields[field.name] = FieldSymbol(
+                    type_name, field.visibility, declaration.name
+                )
+            for method in declaration.methods:
+                function = method.function
+                if function.name in info.methods:
+                    self._fail(
+                        "SEM007",
+                        f"duplicate method {function.name!r} in class "
+                        f"{declaration.name!r}",
+                        function,
+                    )
+                if function.name in info.fields:
+                    self._fail(
+                        "SEM007",
+                        f"class member {function.name!r} is declared more than once",
+                        function,
+                    )
+                parameters = tuple(
+                    self._checked_type(parameter.type_ref, allow_void=False)
+                    for parameter in function.parameters
+                )
+                return_type = self._checked_type(
+                    function.return_type, allow_void=True
+                )
+                info.methods[function.name] = MethodSymbol(
+                    parameters, return_type, method.visibility, declaration.name
+                )
+            if declaration.constructor is not None:
+                constructor = declaration.constructor
+                if constructor.name != declaration.name:
+                    self._fail(
+                        "SEM009",
+                        "constructor name must match its class",
+                        constructor,
+                    )
+                info.constructor = (
+                    tuple(
+                        self._checked_type(parameter.type_ref, allow_void=False)
+                        for parameter in constructor.parameters
+                    ),
+                    "void",
+                )
+                info.constructor_visibility = constructor.visibility
+            duplicate_member = set(info.fields) & set(info.methods)
+            if duplicate_member:
+                member_name = sorted(duplicate_member)[0]
+                self._fail(
+                    "SEM007",
+                    f"class member {member_name!r} is declared more than once",
+                    declaration,
+                )
+        self._check_inheritance_cycles(class_declarations)
+        for declaration in class_declarations:
+            if declaration.superclass is not None:
+                for field in declaration.fields:
+                    if self._lookup_field(
+                        declaration.superclass, field.name
+                    ) is not None:
+                        self._fail(
+                            "SEM007",
+                            f"field {field.name!r} shadows an inherited field",
+                            field,
+                        )
+                    if self._lookup_method(
+                        declaration.superclass, field.name
+                    ) is not None:
+                        self._fail(
+                            "SEM007",
+                            f"field {field.name!r} conflicts with an inherited method",
+                            field,
+                        )
+                for method in declaration.methods:
+                    if self._lookup_field(
+                        declaration.superclass, method.function.name
+                    ) is not None:
+                        self._fail(
+                            "SEM007",
+                            f"method {method.function.name!r} conflicts with an "
+                            "inherited field",
+                            method.function,
+                        )
+                self._check_method_overrides(declaration)
+
+    def _check_inheritance_cycles(self, declarations: list[ClassDecl]) -> None:
+        for declaration in declarations:
+            visited: set[str] = set()
+            current: str | None = declaration.name
+            while current is not None:
+                if current in visited:
+                    self._fail(
+                        "SEM009",
+                        f"inheritance cycle involving class {current!r}",
+                        declaration,
+                    )
+                visited.add(current)
+                current = self.classes[current].superclass
+
+    def _check_method_overrides(self, declaration: ClassDecl) -> None:
+        info = self.classes[declaration.name]
+        for name, method in info.methods.items():
+            inherited = self._lookup_method(info.superclass, name)
+            if inherited is not None and (
+                method.parameter_types != inherited.parameter_types
+                or method.return_type != inherited.return_type
+            ):
+                self._fail(
+                    "SEM001",
+                    f"override of {name!r} must match inherited signature",
+                    next(item.function for item in declaration.methods
+                         if item.function.name == name),
+                )
+            if (
+                inherited is not None
+                and inherited.visibility == "public"
+                and method.visibility == "private"
+            ):
+                self._fail(
+                    "SEM004",
+                    f"override of public method {name!r} cannot be private",
+                    next(
+                        item.function
+                        for item in declaration.methods
+                        if item.function.name == name
+                    ),
+                )
+
+    def _check_class_bodies(self, declaration: ClassDecl) -> None:
+        self.current_class = declaration.name
+        for member in declaration.methods:
+            self._check_callable(
+                member.function.parameters,
+                self.classes[declaration.name].methods[member.function.name].return_type,
+                member.function.body,
+                member.function.name,
+                is_constructor=False,
+                declaration_node=member.function,
+            )
+        if declaration.constructor is not None:
+            constructor = declaration.constructor
+            parent = self.classes[declaration.name].superclass
+            super_calls = [
+                (index, statement)
+                for index, statement in enumerate(constructor.body.statements)
+                if isinstance(statement, ExprStmt)
+                and isinstance(statement.expression, CallExpr)
+                and isinstance(statement.expression.callee, SuperExpr)
+            ]
+            if len(super_calls) > 1 or (
+                super_calls and super_calls[0][0] != 0
+            ):
+                self._fail(
+                    "SEM004",
+                    "'super(...)' must appear at most once as the first "
+                    "constructor statement",
+                    constructor,
+                )
+            if parent is not None and not super_calls:
+                parent_constructor = self._lookup_constructor(parent)
+                if parent_constructor is not None and parent_constructor[0]:
+                    self._fail(
+                        "SEM004",
+                        "constructor must call 'super(...)' with required "
+                        "arguments",
+                        constructor,
+                    )
+                if (
+                    parent_constructor is not None
+                    and parent_constructor[1] == "private"
+                ):
+                    self._fail(
+                        "SEM004",
+                        f"constructor of class {parent!r} is private",
+                        constructor,
+                    )
+            self._check_callable(
+                constructor.parameters,
+                "void",
+                constructor.body,
+                constructor.name,
+                is_constructor=True,
+                declaration_node=constructor,
+            )
+        elif declaration.superclass is not None:
+            inherited_constructor = self._lookup_constructor(declaration.superclass)
+            if inherited_constructor is not None and inherited_constructor[0]:
+                self._fail(
+                    "SEM004",
+                    "class without a constructor requires a zero-argument "
+                    "superclass constructor",
+                    declaration,
+                )
+            if (
+                inherited_constructor is not None
+                and inherited_constructor[1] == "private"
+            ):
+                self._fail(
+                    "SEM004",
+                    f"constructor of class {declaration.superclass!r} is private",
+                    declaration,
+                )
+        self.current_class = None
 
     def _declare_top_level(self, declarations: list[TopLevel]) -> None:
         global_scope = self.scopes[0]
@@ -168,13 +463,17 @@ class SemanticAnalyzer:
 
         for declaration in declarations:
             if isinstance(declaration, FunctionDecl):
-                if declaration.name in {"print", "input"} | _MODULE_NAMES:
+                if declaration.name in {"print", "println", "input"} | _MODULE_NAMES:
                     self._fail(
                         "SEM007",
                         f"function name {declaration.name!r} is reserved",
                         declaration,
                     )
-                if declaration.name in global_scope or declaration.name in self.functions:
+                if (
+                    declaration.name in global_scope
+                    or declaration.name in self.functions
+                    or declaration.name in self.classes
+                ):
                     self._fail(
                         "SEM007",
                         f"duplicate top-level name {declaration.name!r}",
@@ -197,7 +496,11 @@ class SemanticAnalyzer:
                         f"module name {declaration.name!r} is reserved",
                         declaration,
                     )
-                if declaration.name in global_scope or declaration.name in self.functions:
+                if (
+                    declaration.name in global_scope
+                    or declaration.name in self.functions
+                    or declaration.name in self.classes
+                ):
                     self._fail(
                         "SEM007",
                         f"duplicate top-level name {declaration.name!r}",
@@ -210,32 +513,54 @@ class SemanticAnalyzer:
 
     def _check_function(self, function: FunctionDecl) -> None:
         signature = self.functions[function.name]
-        self.current_return_type = signature.return_type
+        self._check_callable(
+            function.parameters,
+            signature.return_type,
+            function.body,
+            function.name,
+            is_constructor=False,
+            declaration_node=function,
+        )
+
+    def _check_callable(
+        self,
+        parameters: list[Parameter],
+        return_type: str,
+        body: BlockStmt,
+        name: str,
+        is_constructor: bool,
+        declaration_node: Node,
+    ) -> None:
+        self.current_return_type = return_type
+        self.in_constructor = is_constructor
         self.loop_depth = 0
         self.initialized = set(self.global_initialized)
         self.scopes.append({})
         try:
-            for parameter, type_name in zip(
-                function.parameters, signature.parameter_types
-            ):
+            if self.current_class is not None:
+                this_symbol = self._new_symbol(self.current_class, is_const=False)
+                self._declare_local("this", this_symbol)
+                self.initialized.add(this_symbol.symbol_id)
+            for parameter in parameters:
+                type_name = self._checked_type(parameter.type_ref, allow_void=False)
                 self._declare_local(
                     parameter.name,
                     self._new_symbol(type_name, is_const=False),
                     parameter,
                 )
                 self.initialized.add(self.scopes[-1][parameter.name].symbol_id)
-            always_returns = self._check_statements(function.body.statements)
-            if signature.return_type != "void" and not always_returns:
+            always_returns = self._check_statements(body.statements)
+            if return_type != "void" and not always_returns:
                 self._fail(
                     "SEM006",
-                    f"function {function.name!r} may finish without returning "
-                    f"{signature.return_type}",
-                    function,
+                    f"function {name!r} may finish without returning {return_type}",
+                    declaration_node,
                 )
         finally:
             self.scopes.pop()
             self.current_return_type = None
             self.initialized = set(self.global_initialized)
+            self.in_constructor = False
 
     def _check_variable(
         self, declaration: VarDecl, already_declared: bool = False
@@ -254,7 +579,9 @@ class SemanticAnalyzer:
         else:
             symbol = self.scopes[0][declaration.name]
         if declaration.initializer is not None:
-            actual_type = self._expression_type(declaration.initializer)
+            actual_type = self._expression_type(
+                declaration.initializer, expected_type=type_name
+            )
             self._require_assignable(
                 type_name,
                 actual_type,
@@ -350,7 +677,9 @@ class SemanticAnalyzer:
                         statement,
                     )
             else:
-                actual_type = self._expression_type(statement.value)
+                actual_type = self._expression_type(
+                    statement.value, expected_type=self.current_return_type
+                )
                 if self.current_return_type == "void":
                     self._fail(
                         "SEM005", "void function cannot return a value", statement
@@ -400,7 +729,202 @@ class SemanticAnalyzer:
             always_returns = always_returns or statement_returns
         return always_returns
 
-    def _expression_type(self, expression: Expr) -> str:
+    def _expression_type(
+        self, expression: Expr, expected_type: str | None = None
+    ) -> str:
+        if isinstance(expression, NewExpr):
+            info = self.classes.get(expression.class_name)
+            if info is None:
+                self._fail(
+                    "SEM004",
+                    f"unknown class {expression.class_name!r}",
+                    expression,
+                )
+            signature = self._lookup_constructor(expression.class_name)
+            expected_types = signature[0] if signature is not None else ()
+            visibility = (
+                signature[1]
+                if signature is not None
+                else "public"
+            )
+            if visibility == "private" and self.current_class != expression.class_name:
+                self._fail(
+                    "SEM004",
+                    f"constructor of class {expression.class_name!r} is private",
+                    expression,
+                )
+            self._check_arguments(
+                expression.arguments,
+                expected_types,
+                f"constructor of {expression.class_name!r}",
+                expression,
+            )
+            return expression.class_name
+
+        if isinstance(expression, ThisExpr):
+            if self.current_class is None or not self.in_constructor:
+                self._fail(
+                    "SEM004",
+                    "'this' is only valid inside a constructor",
+                    expression,
+                )
+            return self.current_class
+
+        if isinstance(expression, SuperExpr):
+            self._fail(
+                "SEM004",
+                "'super' must be used to call a parent constructor or method",
+                expression,
+            )
+
+        if isinstance(expression, ArrayLiteralExpr):
+            expected_element_type = (
+                expected_type[:-2]
+                if expected_type is not None and expected_type.endswith("[]")
+                else None
+            )
+            if not expression.elements:
+                if expected_element_type not in _ARRAY_ELEMENT_TYPES:
+                    self._fail(
+                        "SEM001",
+                        "empty array literal requires an expected array type",
+                        expression,
+                    )
+                return f"{expected_element_type}[]"
+            element_type = expected_element_type
+            for element in expression.elements:
+                actual_type = self._expression_type(element)
+                if actual_type == "null" and element_type == "string":
+                    continue
+                if actual_type not in _ARRAY_ELEMENT_TYPES:
+                    self._fail(
+                        "SEM001",
+                        "array elements must have one primitive non-void type",
+                        element,
+                    )
+                if element_type is None:
+                    element_type = actual_type
+                elif actual_type != element_type:
+                    self._type_mismatch(
+                        element_type,
+                        actual_type,
+                        "array element",
+                        element,
+                    )
+            return f"{element_type}[]"
+
+        if isinstance(expression, IndexExpr):
+            array_type = self._expression_type(expression.array)
+            index_type = self._expression_type(expression.index)
+            if not array_type.endswith("[]"):
+                self._type_mismatch("array", array_type, "index target", expression.array)
+            if index_type != "int":
+                self._type_mismatch("int", index_type, "array index", expression.index)
+            return array_type[:-2]
+
+        if isinstance(expression, MemberExpr):
+            if (
+                isinstance(expression.object, NameExpr)
+                and expression.object.name in _MODULE_NAMES
+            ):
+                self._fail(
+                    "SEM004",
+                    "module members must be called",
+                    expression,
+                )
+            object_type = self._expression_type(expression.object)
+            field = self._lookup_field(object_type, expression.name)
+            if field is None:
+                self._fail(
+                    "SEM004",
+                    f"class {object_type!r} has no field {expression.name!r}",
+                    expression,
+                )
+            if field.visibility == "private" and field.owner != self.current_class:
+                self._fail(
+                    "SEM004",
+                    f"field {expression.name!r} is private in class "
+                    f"{field.owner!r}",
+                    expression,
+                )
+            return field.type_name
+
+        if isinstance(expression, IncrementExpr):
+            if not isinstance(expression.target, NameExpr):
+                self._fail("SEM009", "'++' target must be a variable", expression)
+            symbol = self._find_variable(expression.target.name)
+            if symbol is None:
+                field = self._implicit_field(expression.target.name, expression.target)
+                if field is not None:
+                    if field.type_name not in {"int", "float"}:
+                        self._type_mismatch(
+                            "int or float",
+                            field.type_name,
+                            "operand of '++'",
+                            expression,
+                        )
+                    return field.type_name
+                self._fail(
+                    "SEM002",
+                    f"undeclared variable {expression.target.name!r}",
+                    expression.target,
+                )
+            if symbol.is_const:
+                self._fail(
+                    "SEM003",
+                    f"cannot assign to const variable {expression.target.name!r}",
+                    expression.target,
+                )
+            if symbol.symbol_id not in self.initialized:
+                self._fail(
+                    "SEM010",
+                    f"variable {expression.target.name!r} may be uninitialized",
+                    expression.target,
+                )
+            if symbol.type_name not in {"int", "float"}:
+                self._type_mismatch(
+                    "int or float", symbol.type_name, "operand of '++'", expression
+                )
+            return symbol.type_name
+
+        if isinstance(expression, DecrementExpr):
+            if not isinstance(expression.target, NameExpr):
+                self._fail("SEM009", "'--' target must be a variable", expression)
+            symbol = self._find_variable(expression.target.name)
+            if symbol is None:
+                field = self._implicit_field(expression.target.name, expression.target)
+                if field is not None:
+                    if field.type_name not in {"int", "float"}:
+                        self._type_mismatch(
+                            "int or float",
+                            field.type_name,
+                            "operand of '--'",
+                            expression,
+                        )
+                    return field.type_name
+                self._fail(
+                    "SEM002",
+                    f"undeclared variable {expression.target.name!r}",
+                    expression.target,
+                )
+            if symbol.is_const:
+                self._fail(
+                    "SEM003",
+                    f"cannot assign to const variable {expression.target.name!r}",
+                    expression.target,
+                )
+            if symbol.symbol_id not in self.initialized:
+                self._fail(
+                    "SEM010",
+                    f"variable {expression.target.name!r} may be uninitialized",
+                    expression.target,
+                )
+            if symbol.type_name not in {"int", "float"}:
+                self._type_mismatch(
+                    "int or float", symbol.type_name, "operand of '--'", expression
+                )
+            return symbol.type_name
+
         if isinstance(expression, LiteralExpr):
             if expression.type_name is not None:
                 if (
@@ -430,6 +954,9 @@ class SemanticAnalyzer:
         if isinstance(expression, NameExpr):
             symbol = self._find_variable(expression.name)
             if symbol is None:
+                field = self._implicit_field(expression.name, expression)
+                if field is not None:
+                    return field.type_name
                 if expression.name in self.functions:
                     self._fail(
                         "SEM002",
@@ -450,14 +977,80 @@ class SemanticAnalyzer:
             return symbol.type_name
 
         if isinstance(expression, AssignExpr):
+            if isinstance(expression.target, MemberExpr):
+                root_name = self._root_variable_name(expression.target)
+                symbol = (
+                    self._find_variable(root_name)
+                    if root_name is not None
+                    else None
+                )
+                if symbol is not None and symbol.is_const:
+                    self._fail(
+                        "SEM003",
+                        f"cannot modify fields through const object {root_name!r}",
+                        expression.target,
+                    )
+                field_type = self._expression_type(expression.target)
+                value_type = self._expression_type(
+                    expression.value, expected_type=field_type
+                )
+                self._require_assignable(
+                    field_type,
+                    value_type,
+                    "object field assignment",
+                    expression.value,
+                )
+                return field_type
+            if isinstance(expression.target, IndexExpr):
+                target = expression.target
+                if isinstance(target.array, NameExpr):
+                    symbol = self._find_variable(target.array.name)
+                    if symbol is None:
+                        self._fail(
+                            "SEM002",
+                            f"undeclared variable {target.array.name!r}",
+                            target.array,
+                        )
+                    if symbol.is_const:
+                        self._fail(
+                            "SEM003",
+                            f"cannot modify elements of const array "
+                            f"{target.array.name!r}",
+                            target.array,
+                        )
+                element_type = self._expression_type(target)
+                value_type = self._expression_type(
+                    expression.value, expected_type=element_type
+                )
+                self._require_assignable(
+                    element_type,
+                    value_type,
+                    "array element assignment",
+                    expression.value,
+                )
+                return element_type
             if not isinstance(expression.target, NameExpr):
                 self._fail(
                     "SEM009",
-                    "assignment target must be a variable name",
+                    "assignment target must be a variable or array element",
                     expression.target,
                 )
             symbol = self._find_variable(expression.target.name)
             if symbol is None:
+                field = self._implicit_field(
+                    expression.target.name, expression.target
+                )
+                if field is not None:
+                    value_type = self._expression_type(
+                        expression.value, expected_type=field.type_name
+                    )
+                    self._require_assignable(
+                        field.type_name,
+                        value_type,
+                        f"assignment to field {expression.target.name!r}",
+                        expression.value,
+                    )
+                    return field.type_name
                 self._fail(
                     "SEM002",
                     f"undeclared variable {expression.target.name!r}",
@@ -478,6 +1071,34 @@ class SemanticAnalyzer:
             )
             self.initialized.add(symbol.symbol_id)
             return symbol.type_name
+
+        if isinstance(expression, CompoundAssignExpr):
+            if not isinstance(expression.target, MemberExpr):
+                self._fail(
+                    "SEM009",
+                    "compound assignment target must be an object field",
+                    expression.target,
+                )
+            root_name = self._root_variable_name(expression.target)
+            symbol = self._find_variable(root_name) if root_name is not None else None
+            if symbol is not None and symbol.is_const:
+                self._fail(
+                    "SEM003",
+                    f"cannot modify fields through const object {root_name!r}",
+                    expression.target,
+                )
+            field_type = self._expression_type(expression.target)
+            value_type = self._expression_type(expression.value)
+            result_type = self._binary_type(
+                expression.operator, field_type, value_type, expression
+            )
+            self._require_assignable(
+                field_type,
+                result_type,
+                "compound field assignment",
+                expression,
+            )
+            return field_type
 
         if isinstance(expression, UnaryExpr):
             if (
@@ -532,12 +1153,6 @@ class SemanticAnalyzer:
 
         if isinstance(expression, CallExpr):
             return self._call_type(expression)
-        if isinstance(expression, MemberExpr):
-            self._fail(
-                "SEM004",
-                "module members must be called",
-                expression,
-            )
 
         self._fail(
             "SEM009",
@@ -580,12 +1195,72 @@ class SemanticAnalyzer:
         return left
 
     def _call_type(self, call: CallExpr) -> str:
+        if isinstance(call.callee, SuperExpr):
+            if self.current_class is None or not self.in_constructor:
+                self._fail(
+                    "SEM004",
+                    "'super(...)' is only valid inside a constructor",
+                    call,
+                )
+            parent = self.classes[self.current_class].superclass
+            if parent is None:
+                self._fail(
+                    "SEM004",
+                    "class has no superclass constructor to call",
+                    call,
+                )
+            signature = self._lookup_constructor(parent)
+            expected_types = signature[0] if signature is not None else ()
+            visibility = signature[1] if signature is not None else "public"
+            if visibility != "public":
+                self._fail(
+                    "SEM004",
+                    f"constructor of class {parent!r} is private",
+                    call,
+                )
+            self._check_arguments(
+                call.arguments, expected_types, f"constructor of {parent!r}", call
+            )
+            return "void"
         if isinstance(call.callee, MemberExpr):
+            if isinstance(call.callee.object, SuperExpr):
+                if self.current_class is None:
+                    self._fail(
+                        "SEM004", "'super' is only valid inside a class", call
+                    )
+                parent = self.classes[self.current_class].superclass
+                if parent is None:
+                    self._fail("SEM004", "class has no superclass", call)
+                return self._check_method_call(
+                    parent,
+                    call.callee.name,
+                    call.arguments,
+                    call,
+                )
+            if (
+                isinstance(call.callee.object, NameExpr)
+                and call.callee.object.name not in _MODULE_NAMES
+                and self._find_variable(call.callee.object.name) is None
+            ):
+                return self._module_call_type(
+                    call.callee, call.arguments, call
+                )
+            if not (
+                isinstance(call.callee.object, NameExpr)
+                and call.callee.object.name in _MODULE_NAMES
+            ):
+                object_type = self._expression_type(call.callee.object)
+                return self._check_method_call(
+                    object_type,
+                    call.callee.name,
+                    call.arguments,
+                    call,
+                )
             return self._module_call_type(call.callee, call.arguments, call)
         if not isinstance(call.callee, NameExpr):
             self._fail("SEM004", "only named functions can be called", call)
         name = call.callee.name
-        if name == "print":
+        if name in {"print", "println"}:
             for argument in call.arguments:
                 argument_type = self._expression_type(argument)
                 if argument_type == "void":
@@ -608,6 +1283,15 @@ class SemanticAnalyzer:
             return "string"
         if self._find_variable(name) is not None:
             self._fail("SEM004", f"variable {name!r} is not callable", call)
+        if self.current_class is not None:
+            method = self._lookup_method(self.current_class, name)
+            if method is not None:
+                return self._check_method_call(
+                    self.current_class,
+                    name,
+                    call.arguments,
+                    call,
+                )
         function = self.functions.get(name)
         if function is None:
             self._fail("SEM004", f"undeclared function {name!r}", call)
@@ -621,7 +1305,9 @@ class SemanticAnalyzer:
         for index, (argument, expected_type) in enumerate(
             zip(call.arguments, function.parameter_types), start=1
         ):
-            actual_type = self._expression_type(argument)
+            actual_type = self._expression_type(
+                argument, expected_type=expected_type
+            )
             self._require_assignable(
                 expected_type,
                 actual_type,
@@ -643,7 +1329,7 @@ class SemanticAnalyzer:
         module = _MODULE_SIGNATURES.get(module_name)
         if module is None:
             self._fail("SEM004", f"unknown module {module_name!r}", member.object)
-        if module_name not in self.imported_modules:
+        if module_name != "array" and module_name not in self.imported_modules:
             self._fail(
                 "SEM004",
                 f"module {module_name!r} is not imported; add 'import "
@@ -658,7 +1344,6 @@ class SemanticAnalyzer:
                 member,
             )
 
-        argument_types = [self._expression_type(argument) for argument in arguments]
         arity_matches = [
             signature
             for signature in overloads
@@ -674,6 +1359,15 @@ class SemanticAnalyzer:
                 call,
             )
 
+        expected_types = (
+            arity_matches[0].parameter_types
+            if len(arity_matches) == 1
+            else (None,) * len(arguments)
+        )
+        argument_types = [
+            self._expression_type(argument, expected_type=expected_type)
+            for argument, expected_type in zip(arguments, expected_types)
+        ]
         for signature in arity_matches:
             if all(
                 expected == actual or (expected == "string" and actual == "null")
@@ -695,11 +1389,132 @@ class SemanticAnalyzer:
             call,
         )
 
+    def _check_method_call(
+        self,
+        class_name: str,
+        method_name: str,
+        arguments: list[Expr],
+        call: CallExpr,
+    ) -> str:
+        method = self._lookup_method(class_name, method_name)
+        if method is None:
+            self._fail(
+                "SEM004",
+                f"class {class_name!r} has no method {method_name!r}",
+                call,
+            )
+        if method.visibility == "private" and method.owner != self.current_class:
+            self._fail(
+                "SEM004",
+                f"method {method_name!r} is private in class {method.owner!r}",
+                call,
+            )
+        self._check_arguments(
+            arguments,
+            method.parameter_types,
+            f"method {method_name!r}",
+            call,
+        )
+        return method.return_type
+
+    def _check_arguments(
+        self,
+        arguments: list[Expr],
+        expected_types: tuple[str, ...],
+        context: str,
+        node: Node,
+    ) -> None:
+        if len(arguments) != len(expected_types):
+            self._fail(
+                "SEM004",
+                f"{context} expects {len(expected_types)} argument(s), "
+                f"got {len(arguments)}",
+                node,
+            )
+        for index, (argument, expected_type) in enumerate(
+            zip(arguments, expected_types), start=1
+        ):
+            actual_type = self._expression_type(
+                argument, expected_type=expected_type
+            )
+            self._require_assignable(
+                expected_type,
+                actual_type,
+                f"argument {index} to {context}",
+                argument,
+            )
+
+    def _lookup_field(
+        self, class_name: str | None, field_name: str
+    ) -> FieldSymbol | None:
+        if class_name is None or class_name not in self.classes:
+            return None
+        info = self.classes[class_name]
+        field_symbol = info.fields.get(field_name)
+        if field_symbol is not None:
+            return field_symbol
+        return self._lookup_field(info.superclass, field_name)
+
+    def _implicit_field(self, name: str, node: Node) -> FieldSymbol | None:
+        if self.current_class is None:
+            return None
+        field_symbol = self._lookup_field(self.current_class, name)
+        if (
+            field_symbol is not None
+            and field_symbol.visibility == "private"
+            and field_symbol.owner != self.current_class
+        ):
+            self._fail(
+                "SEM004",
+                f"field {name!r} is private in class {field_symbol.owner!r}",
+                node,
+            )
+        return field_symbol
+
+    def _lookup_method(
+        self, class_name: str | None, method_name: str
+    ) -> MethodSymbol | None:
+        if class_name is None or class_name not in self.classes:
+            return None
+        info = self.classes[class_name]
+        method = info.methods.get(method_name)
+        if method is not None:
+            return method
+        return self._lookup_method(info.superclass, method_name)
+
+    def _lookup_constructor(
+        self, class_name: str
+    ) -> tuple[tuple[str, ...], str] | None:
+        info = self.classes[class_name]
+        if info.constructor is None:
+            return ((), info.constructor_visibility)
+        return (info.constructor[0], info.constructor_visibility)
+
+    def _is_subclass(self, child: str, parent: str) -> bool:
+        current: str | None = child
+        while current is not None:
+            if current == parent:
+                return True
+            current = self.classes[current].superclass
+        return False
+
     def _same_equality_type(self, left: str, right: str) -> bool:
-        if left == right and left in _VALUE_TYPES | {"null"}:
+        if left == right and (
+            left in _VALUE_TYPES | {"null"} or left in self.classes
+        ):
             return True
-        return (left == "null" and right == "string") or (
+        if (left == "null" and right == "string") or (
             left == "string" and right == "null"
+        ):
+            return True
+        if left == "null" and right in self.classes:
+            return True
+        if right == "null" and left in self.classes:
+            return True
+        return (
+            left in self.classes
+            and right in self.classes
+            and (self._is_subclass(left, right) or self._is_subclass(right, left))
         )
 
     def _require_bool(self, expression: Expr, context: str) -> None:
@@ -710,7 +1525,16 @@ class SemanticAnalyzer:
     def _require_assignable(
         self, expected: str, actual: str, context: str, node: Node
     ) -> None:
-        if expected == actual or (expected == "string" and actual == "null"):
+        if (
+            expected == actual
+            or (expected == "string" and actual == "null")
+            or (expected in self.classes and actual == "null")
+            or (
+                expected in self.classes
+                and actual in self.classes
+                and self._is_subclass(actual, expected)
+            )
+        ):
             return
         self._type_mismatch(expected, actual, context, node)
 
@@ -725,7 +1549,16 @@ class SemanticAnalyzer:
 
     def _checked_type(self, type_ref: TypeRef, allow_void: bool) -> str:
         type_name = type_ref.name
-        if type_name not in _ALL_TYPES:
+        if type_name.endswith("[]"):
+            element_type = type_name[:-2]
+            if element_type not in _ARRAY_ELEMENT_TYPES:
+                self._fail(
+                    "SEM009",
+                    f"invalid array element type {element_type!r}",
+                    type_ref,
+                )
+            return type_name
+        if type_name not in _ALL_TYPES and type_name not in self.classes:
             self._fail("SEM009", f"unknown type {type_name!r}", type_ref)
         if type_name == "void" and not allow_void:
             self._fail(
@@ -734,6 +1567,11 @@ class SemanticAnalyzer:
                 type_ref,
             )
         return type_name
+
+    def _root_variable_name(self, expression: Expr) -> str | None:
+        while isinstance(expression, MemberExpr):
+            expression = expression.object
+        return expression.name if isinstance(expression, NameExpr) else None
 
     def _declare_local(
         self, name: str, symbol: VariableSymbol, node: Node | None = None

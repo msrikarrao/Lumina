@@ -1,0 +1,10 @@
+fn main() -> void{
+    int n = 2;
+    n *= 4;
+    print(n);
+    n /= 8;
+    print(n);
+    n %= 2;
+    print(n);
+    
+}

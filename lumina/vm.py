@@ -37,6 +37,17 @@ class _Frame:
     stack_base: int
 
 
+@dataclass
+class _ArrayObject:
+    values: list[object]
+
+
+@dataclass(eq=False)
+class _Object:
+    class_name: str
+    fields: dict[str, object]
+
+
 NativeFunction = Callable[[list[object], _Frame, Instruction], object]
 
 
@@ -66,6 +77,7 @@ class VirtualMachine:
             ("string", "concat"): self._string_concat,
             ("string", "toInt"): self._string_to_int,
             ("string", "toString"): self._string_to_string,
+            ("array", "len"): self._array_len,
         }
 
     def run(self, program: BytecodeProgram) -> object:
@@ -160,6 +172,160 @@ class VirtualMachine:
         if op is Op.POP:
             self._pop(frame, instruction)
             return
+        if op is Op.ARRAY_BUILD:
+            count = self._integer_operand(frame, instruction)
+            if count < 0 or count > len(self.stack):
+                self._raise_runtime_error(frame, instruction, "invalid array size")
+            values = self.stack[-count:] if count else []
+            if count:
+                del self.stack[-count:]
+            self.stack.append(_ArrayObject(values))
+            return
+        if op is Op.ARRAY_GET:
+            index = self._pop(frame, instruction)
+            array = self._pop(frame, instruction)
+            self.stack.append(self._array_get(frame, instruction, array, index))
+            return
+        if op is Op.ARRAY_SET:
+            value = self._pop(frame, instruction)
+            index = self._pop(frame, instruction)
+            array = self._pop(frame, instruction)
+            self._array_set(frame, instruction, array, index, value)
+            self.stack.append(value)
+            return
+        if op is Op.NEW_OBJECT:
+            operand = instruction.operand
+            if (
+                not isinstance(operand, tuple)
+                or len(operand) != 2
+                or not isinstance(operand[0], str)
+                or type(operand[1]) is not int
+            ):
+                self._raise_runtime_error(frame, instruction, "invalid object operand")
+            class_name, count = operand
+            if count < 0 or count > len(self.stack):
+                self._raise_runtime_error(frame, instruction, "invalid constructor arguments")
+            if self.program is None or class_name not in self.program.class_fields:
+                self._raise_runtime_error(
+                    frame, instruction, f"unknown class {class_name!r}"
+                )
+            fields = {
+                name: self._default_field_value(type_name)
+                for name, type_name in self.program.class_fields[class_name].items()
+            }
+            instance = _Object(class_name, fields)
+            arguments = self.stack[-count:] if count else []
+            if count:
+                del self.stack[-count:]
+            constructor_key = self.program.class_constructors.get(class_name)
+            constructor = (
+                self.program.functions.get(constructor_key)
+                if constructor_key is not None
+                else None
+            )
+            if constructor is None or constructor.parameter_count != count + 1:
+                self._raise_runtime_error(
+                    frame,
+                    instruction,
+                    f"class {class_name!r} constructor argument count mismatch",
+                )
+            self.stack.append(instance)
+            locals_values = [_UNINITIALIZED for _ in range(constructor.local_count)]
+            locals_values[0] = instance
+            locals_values[1 : count + 1] = arguments
+            self.frames.append(
+                _Frame(constructor, 0, locals_values, len(self.stack))
+            )
+            return
+        if op is Op.GET_FIELD:
+            field_name = self._string_operand(frame, instruction)
+            instance = self._pop(frame, instruction)
+            self.stack.append(
+                self._object_get(frame, instruction, instance, field_name)
+            )
+            return
+        if op is Op.SET_FIELD:
+            field_name = self._string_operand(frame, instruction)
+            value = self._pop(frame, instruction)
+            instance = self._pop(frame, instruction)
+            self._object_set(frame, instruction, instance, field_name, value)
+            self.stack.append(value)
+            return
+        if op is Op.CALL_METHOD:
+            operand = instruction.operand
+            if (
+                not isinstance(operand, tuple)
+                or len(operand) != 2
+                or not isinstance(operand[0], str)
+                or type(operand[1]) is not int
+            ):
+                self._raise_runtime_error(
+                    frame, instruction, "invalid method call operand"
+                )
+            method_name, argument_count = operand
+            arguments = self._pop_arguments(frame, instruction, argument_count)
+            instance = self._pop(frame, instruction)
+            if not isinstance(instance, _Object):
+                message = (
+                    f"cannot call method {method_name!r} on null"
+                    if instance is None
+                    else "method call target is not an object"
+                )
+                self._raise_runtime_error(
+                    frame, instruction, message
+                )
+            if self.program is None:
+                self._raise_runtime_error(frame, instruction, "no bytecode program loaded")
+            method_key = self.program.class_methods.get(
+                instance.class_name, {}
+            ).get(method_name)
+            if method_key is None:
+                self._raise_runtime_error(
+                    frame,
+                    instruction,
+                    f"class {instance.class_name!r} has no method {method_name!r}",
+                )
+            self._push_object_call(
+                frame, instruction, method_key, instance, arguments
+            )
+            return
+        if op is Op.SUPER_CALL:
+            operand = instruction.operand
+            if (
+                not isinstance(operand, tuple)
+                or len(operand) != 3
+                or not isinstance(operand[0], str)
+                or not isinstance(operand[1], str)
+                or type(operand[2]) is not int
+            ):
+                self._raise_runtime_error(
+                    frame, instruction, "invalid super call operand"
+                )
+            class_name, method_name, argument_count = operand
+            arguments = self._pop_arguments(frame, instruction, argument_count)
+            instance = self._pop(frame, instruction)
+            if not isinstance(instance, _Object):
+                self._raise_runtime_error(
+                    frame, instruction, "super call target is not an object"
+                )
+            if self.program is None:
+                self._raise_runtime_error(frame, instruction, "no bytecode program loaded")
+            if method_name == "__init__":
+                method_key = self.program.class_constructors.get(class_name)
+            else:
+                method_key = self.program.class_methods.get(class_name, {}).get(
+                    method_name
+                )
+            if method_key is None:
+                self._raise_runtime_error(
+                    frame,
+                    instruction,
+                    f"class {class_name!r} has no method {method_name!r}",
+                )
+            self._push_object_call(
+                frame, instruction, method_key, instance, arguments
+            )
+            return
         if op in {
             Op.ADD,
             Op.SUBTRACT,
@@ -191,6 +357,28 @@ class VirtualMachine:
             if type(value) is not bool:
                 self._raise_runtime_error(frame, instruction, "unary '!' needs a bool")
             self.stack.append(not value)
+            return
+        if op is Op.INCREMENT:
+            value = self._pop(frame, instruction)
+            if type(value) is int:
+                self.stack.append(self._checked_int(frame, instruction, value + 1))
+            elif type(value) is float:
+                self.stack.append(value + 1.0)
+            else:
+                self._raise_runtime_error(
+                    frame, instruction, "'++' requires an int or float"
+                )
+            return
+        if op is Op.DECREMENT:
+            value = self._pop(frame, instruction)
+            if type(value) is int:
+                self.stack.append(self._checked_int(frame, instruction, value - 1))
+            elif type(value) is float:
+                self.stack.append(value - 1.0)
+            else:
+                self._raise_runtime_error(
+                    frame, instruction, "'--' requires an int or float"
+                )
             return
         if op is Op.JUMP:
             frame.instruction_pointer = self._jump_target(frame, instruction)
@@ -240,9 +428,9 @@ class VirtualMachine:
         if argument_count:
             del self.stack[-argument_count:]
 
-        if name == "print":
+        if name in {"print", "println"}:
             rendered = " ".join(self._display_value(value) for value in arguments)
-            self.stdout.write(rendered + "\n")
+            self.stdout.write(rendered + ("\n" if name == "println" else ""))
             self.stack.append(None)
             return
         if name == "input":
@@ -278,8 +466,47 @@ class VirtualMachine:
                 f"function {name!r} expected {chunk.parameter_count} "
                 f"argument(s), got {argument_count}",
             )
+        self._push_frame(chunk, arguments)
+
+    def _pop_arguments(
+        self, frame: _Frame, instruction: Instruction, count: int
+    ) -> list[object]:
+        if count < 0 or count > len(self.stack):
+            self._raise_runtime_error(
+                frame, instruction, "invalid call argument count"
+            )
+        arguments = self.stack[-count:] if count else []
+        if count:
+            del self.stack[-count:]
+        return arguments
+
+    def _push_object_call(
+        self,
+        caller: _Frame,
+        instruction: Instruction,
+        function_name: str,
+        instance: _Object,
+        arguments: list[object],
+    ) -> None:
+        if self.program is None:
+            self._raise_runtime_error(caller, instruction, "no bytecode program loaded")
+        chunk = self.program.functions.get(function_name)
+        if chunk is None:
+            self._raise_runtime_error(
+                caller, instruction, f"unknown method implementation {function_name!r}"
+            )
+        if len(arguments) + 1 != chunk.parameter_count:
+            self._raise_runtime_error(
+                caller,
+                instruction,
+                f"method {function_name!r} expected "
+                f"{chunk.parameter_count - 1} argument(s), got {len(arguments)}",
+            )
+        self._push_frame(chunk, [instance, *arguments])
+
+    def _push_frame(self, chunk: CodeChunk, arguments: list[object]) -> None:
         locals_values = [_UNINITIALIZED for _ in range(chunk.local_count)]
-        locals_values[:argument_count] = arguments
+        locals_values[: len(arguments)] = arguments
         self.frames.append(
             _Frame(chunk, 0, locals_values, len(self.stack))
         )
@@ -456,6 +683,15 @@ class VirtualMachine:
         self._expect_native_count(arguments, 1, frame, instruction)
         return self._display_value(arguments[0])
 
+    def _array_len(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        array = arguments[0]
+        if not isinstance(array, _ArrayObject):
+            self._raise_runtime_error(frame, instruction, "array.len expects an array")
+        return self._checked_int(frame, instruction, len(array.values))
+
     def _expect_native_count(
         self,
         arguments: list[object],
@@ -594,7 +830,121 @@ class VirtualMachine:
             return "null"
         if type(value) is bool:
             return "true" if value else "false"
+        if isinstance(value, _ArrayObject):
+            return "[" + ", ".join(
+                self._display_value(item) for item in value.values
+            ) + "]"
+        if isinstance(value, _Object):
+            fields = ", ".join(
+                f"{name}: {self._display_value(item)}"
+                for name, item in value.fields.items()
+            )
+            return f"{value.class_name}{{{fields}}}"
         return str(value)
+
+    def _default_field_value(self, type_name: str) -> object:
+        if self.program is not None and type_name in self.program.class_fields:
+            return None
+        return {
+            "int": 0,
+            "float": 0.0,
+            "bool": False,
+            "char": "\0",
+            "string": "",
+        }.get(type_name, _UNINITIALIZED)
+
+    def _object_get(
+        self,
+        frame: _Frame,
+        instruction: Instruction,
+        instance: object,
+        field_name: str,
+    ) -> object:
+        if not isinstance(instance, _Object):
+            message = (
+                f"cannot access field {field_name!r} on null"
+                if instance is None
+                else "field access target is not an object"
+            )
+            self._raise_runtime_error(
+                frame, instruction, message
+            )
+        if field_name not in instance.fields:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"class {instance.class_name!r} has no field {field_name!r}",
+            )
+        value = instance.fields[field_name]
+        if value is _UNINITIALIZED:
+            self._raise_runtime_error(
+                frame, instruction, f"field {field_name!r} is uninitialized"
+            )
+        return value
+
+    def _object_set(
+        self,
+        frame: _Frame,
+        instruction: Instruction,
+        instance: object,
+        field_name: str,
+        value: object,
+    ) -> None:
+        if not isinstance(instance, _Object):
+            message = (
+                f"cannot assign field {field_name!r} on null"
+                if instance is None
+                else "field assignment target is not an object"
+            )
+            self._raise_runtime_error(
+                frame, instruction, message
+            )
+        if field_name not in instance.fields:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"class {instance.class_name!r} has no field {field_name!r}",
+            )
+        instance.fields[field_name] = value
+
+    def _array_get(
+        self,
+        frame: _Frame,
+        instruction: Instruction,
+        array: object,
+        index: object,
+    ) -> object:
+        if not isinstance(array, _ArrayObject):
+            self._raise_runtime_error(frame, instruction, "index target is not an array")
+        if type(index) is not int:
+            self._raise_runtime_error(frame, instruction, "array index must be an int")
+        if index < 0 or index >= len(array.values):
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"array index {index} out of bounds for length {len(array.values)}",
+            )
+        return array.values[index]
+
+    def _array_set(
+        self,
+        frame: _Frame,
+        instruction: Instruction,
+        array: object,
+        index: object,
+        value: object,
+    ) -> None:
+        if not isinstance(array, _ArrayObject):
+            self._raise_runtime_error(frame, instruction, "index target is not an array")
+        if type(index) is not int:
+            self._raise_runtime_error(frame, instruction, "array index must be an int")
+        if index < 0 or index >= len(array.values):
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"array index {index} out of bounds for length {len(array.values)}",
+            )
+        array.values[index] = value
 
     def _pop(self, frame: _Frame, instruction: Instruction) -> object:
         if not self.stack:
@@ -604,6 +954,11 @@ class VirtualMachine:
     def _integer_operand(self, frame: _Frame, instruction: Instruction) -> int:
         if not isinstance(instruction.operand, int):
             self._raise_runtime_error(frame, instruction, "expected integer operand")
+        return instruction.operand
+
+    def _string_operand(self, frame: _Frame, instruction: Instruction) -> str:
+        if not isinstance(instruction.operand, str):
+            self._raise_runtime_error(frame, instruction, "expected string operand")
         return instruction.operand
 
     def _jump_target(self, frame: _Frame, instruction: Instruction) -> int:

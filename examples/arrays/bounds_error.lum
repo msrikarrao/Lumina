@@ -1,4 +1,4 @@
 fn main() -> void {
     int[] values = [10, 20];
-    print(values[2]);
+    println(values[2]);
 }

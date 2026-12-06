@@ -6,5 +6,5 @@ fn fibonacci(int n) -> int {
 }
 
 fn main() -> void {
-    print(fibonacci(8));
+    println(fibonacci(8));
 }
