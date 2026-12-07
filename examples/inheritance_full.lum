@@ -1,0 +1,102 @@
+import math;
+import string;
+
+class Shape {
+    public string color;
+    private float area;
+
+    public Shape(string color, float area) {
+        this.color = color;
+        this.area = area;
+    }
+
+    public fn getArea() -> float {
+        return area;
+    }
+
+    public fn describe() -> string {
+        return string.concat(color, " shape");
+    }
+}
+
+class Circle extends Shape {
+    private float radius;
+
+    public Circle(string color, float radius) {
+        super(color, math.pow(radius, 2.0));
+        this.radius = radius;
+    }
+
+    public fn getRadius() -> float {
+        return radius;
+    }
+
+    public fn describe() -> string {
+        return string.concat(super.describe(), " (circle)");
+    }
+}
+
+class TaggedCircle extends Circle {
+    public int tag;
+
+    public TaggedCircle(string color, float radius, int tag) {
+        super(color, radius);
+        this.tag = tag;
+    }
+
+    public fn describe() -> string {
+        return string.concat(super.describe(), string.concat(" tag=", string.toString(tag)));
+    }
+}
+
+fn classifyArea(float area) -> string {
+    switch (area > 10.0) {
+        case true:  return "large";
+        default:    return "small";
+    }
+}
+
+fn pickShape(bool useCircle, Shape a, Shape b) -> Shape {
+    return useCircle ? a : b;
+}
+
+fn main() -> void {
+    Circle c = new Circle("red", 3.0);
+    TaggedCircle tc = new TaggedCircle("blue", 2.0, 7);
+
+    println(c.describe());
+    println(tc.describe());
+    println(c.getArea(), tc.getArea());
+
+    Shape s = tc;
+    println(s.describe());
+    println(s == null, tc == null);
+
+    Shape maybe = null;
+    println(maybe == null);
+    maybe = c;
+    println(maybe == null, maybe.getArea());
+
+    println(classifyArea(c.getArea()), classifyArea(tc.getArea()));
+
+    Shape picked = pickShape(true, c, tc);
+    println(picked.describe());
+
+    int[] tags = [0, 0, 0];
+    for (int i = 0; i < array.len(tags); i++) tags[i] = i * tc.tag;
+    println(tags);
+
+    string label = tc.color;
+    del label;
+    string label = string.concat("tag-", string.toString(tc.tag));
+    println(label);
+
+    int score = tc.tag;
+    switch (score) {
+        case 7:  println("lucky");  break;
+        default: println("other");
+    }
+
+    float r = math.sqrt(c.getArea());
+    println(string.toString(r));
+}

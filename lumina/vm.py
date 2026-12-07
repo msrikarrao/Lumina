@@ -76,6 +76,7 @@ class VirtualMachine:
             ("string", "substr"): self._string_substr,
             ("string", "concat"): self._string_concat,
             ("string", "toInt"): self._string_to_int,
+            ("string", "toFloat"): self._string_to_float,
             ("string", "toString"): self._string_to_string,
             ("array", "len"): self._array_len,
         }
@@ -680,6 +681,20 @@ class VirtualMachine:
                 frame, instruction, f"string.toInt cannot convert {value!r}"
             )
         return self._checked_int(frame, instruction, converted)
+
+    def _string_to_float(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        values = self._expect_native_string_arguments(
+            arguments, 1, "string.toFloat", frame, instruction
+        )
+        value = values[0]
+        try:
+            return float(value)
+        except ValueError:
+            self._raise_runtime_error(
+                frame, instruction, f"string.toFloat cannot convert {value!r}"
+            )
 
     def _string_to_string(
         self, arguments: list[object], frame: _Frame, instruction: Instruction

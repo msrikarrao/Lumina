@@ -123,6 +123,7 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
         "substr": (NativeSignature(("string", "int", "int"), "string"),),
         "concat": (NativeSignature(("string", "string"), "string"),),
         "toInt": (NativeSignature(("string",), "int"),),
+        "toFloat": (NativeSignature(("string",), "float"),),
         "toString": (
             NativeSignature(("int",), "string"),
             NativeSignature(("float",), "string"),

@@ -128,6 +128,7 @@ class BytecodeCompiler:
         self.instructions: list[Instruction] = []
         self.scopes: list[dict[str, int]] = []
         self.local_count = 0
+        self.max_local_count = 0
         self.loops: list[_LoopContext] = []
         self.break_contexts: list[list[int]] = []
 
@@ -347,6 +348,7 @@ class BytecodeCompiler:
         self.instructions = []
         self.scopes = []
         self.local_count = 0
+        self.max_local_count = 0
         self.loops = []
         self.break_contexts = []
 
@@ -355,7 +357,7 @@ class BytecodeCompiler:
             name,
             self.instructions,
             parameter_count,
-            self.local_count,
+            self.max_local_count,
         )
 
     def _compile_statement(self, statement: Stmt) -> None:
@@ -484,8 +486,9 @@ class BytecodeCompiler:
         raise ValueError(f"unsupported statement: {type(statement).__name__}")
 
     def _compile_switch(self, statement: SwitchStmt) -> None:
-        selector_slot = self.local_count
-        self.local_count += 1
+        saved_local_count = self.local_count
+        self.scopes.append({})
+        selector_slot = self._declare_local("<switch>")
         self._compile_expression(statement.expression)
         self._emit(Op.STORE_LOCAL, selector_slot, statement)
 
@@ -530,6 +533,8 @@ class BytecodeCompiler:
         for jump in break_jumps:
             self._patch(jump, cleanup_target)
         self._emit(Op.DELETE_LOCAL, selector_slot, statement)
+        self.scopes.pop()
+        self.local_count = saved_local_count
 
     def _compile_scoped(self, statement: Stmt) -> None:
         self.scopes.append({})
@@ -875,6 +880,8 @@ class BytecodeCompiler:
     def _declare_local(self, name: str) -> int:
         slot = self.local_count
         self.local_count += 1
+        if self.local_count > self.max_local_count:
+            self.max_local_count = self.local_count
         self.scopes[-1][name] = slot
         return slot
 
