@@ -28,6 +28,7 @@ from lumina.ast import (
     LiteralExpr,
     MemberExpr,
     NameExpr,
+    NewArrayExpr,
     NewExpr,
     Parameter,
     Program,
@@ -273,15 +274,11 @@ class Parser:
             name = token.lexeme
         else:
             raise ParseError("expected data type", self.stream.peek())
-        if self.stream.match(TokenType.LEFT_BRACKET):
+        while self.stream.match(TokenType.LEFT_BRACKET):
             self.stream.consume(
                 TokenType.RIGHT_BRACKET, "expected ']' in array type"
             )
             name += "[]"
-            if self.stream.check(TokenType.LEFT_BRACKET):
-                raise ParseError(
-                    "nested array types are not supported", self.stream.peek()
-                )
         return TypeRef(name, line=token.line, column=token.column)
 
     def _var_declaration(
@@ -482,18 +479,24 @@ class Parser:
     def _is_var_declaration(self) -> bool:
         if self.stream.check(TokenType.CONST):
             return True
-        return self.stream.check(
+        if self.stream.check(
             TokenType.TYPE_INT,
             TokenType.TYPE_FLOAT,
             TokenType.TYPE_BOOL,
             TokenType.TYPE_CHAR,
             TokenType.TYPE_STRING,
             TokenType.TYPE_VOID,
-        ) or (
-            self.stream.check(TokenType.IDENTIFIER)
-            and self.stream.tokens[self.stream.current + 1].type
-            is TokenType.IDENTIFIER
-        )
+        ):
+            return True
+        if not self.stream.check(TokenType.IDENTIFIER):
+            return False
+        next_index = self.stream.current + 1
+        while (
+            self.stream.tokens[next_index].type is TokenType.LEFT_BRACKET
+            and self.stream.tokens[next_index + 1].type is TokenType.RIGHT_BRACKET
+        ):
+            next_index += 2
+        return self.stream.tokens[next_index].type is TokenType.IDENTIFIER
 
     def _expression(self) -> Expr:
         return self._assignment()
@@ -519,13 +522,14 @@ class Parser:
             if not self.stream.match(token_type):
                 continue
             operator = self.stream.previous()
-            if not isinstance(expression, (NameExpr, MemberExpr)):
+            if not isinstance(expression, (NameExpr, MemberExpr, IndexExpr)):
                 raise ParseError(
-                    f"left side of {operator.lexeme!r} must be a variable or field",
+                    f"left side of {operator.lexeme!r} must be a variable, "
+                    "field, or array element",
                     operator,
                 )
             value = self._assignment()
-            if isinstance(expression, MemberExpr):
+            if isinstance(expression, (MemberExpr, IndexExpr)):
                 return CompoundAssignExpr(
                     expression,
                     binary_operator,
@@ -694,6 +698,23 @@ class Parser:
     def _primary(self) -> Expr:
         if self.stream.match(TokenType.NEW):
             start = self.stream.previous()
+            if self.stream.check(
+                TokenType.TYPE_INT,
+                TokenType.TYPE_FLOAT,
+                TokenType.TYPE_BOOL,
+                TokenType.TYPE_CHAR,
+                TokenType.TYPE_STRING,
+                TokenType.TYPE_VOID,
+            ):
+                element_type = self.stream.advance()
+                return self._new_array(start, element_type.lexeme)
+            if (
+                self.stream.check(TokenType.IDENTIFIER)
+                and self.stream.tokens[self.stream.current + 1].type
+                is TokenType.LEFT_BRACKET
+            ):
+                element_type = self.stream.advance()
+                return self._new_array(start, element_type.lexeme)
             class_name = self.stream.consume(
                 TokenType.IDENTIFIER, "expected class name after 'new'"
             ).lexeme
@@ -765,6 +786,24 @@ class Parser:
             self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after expression")
             return expression
         raise ParseError("expected expression", self.stream.peek())
+
+    def _new_array(self, start: Token, element_type: str) -> NewArrayExpr:
+        dimensions: list[Expr] = []
+        while self.stream.match(TokenType.LEFT_BRACKET):
+            dimensions.append(self._expression())
+            self.stream.consume(
+                TokenType.RIGHT_BRACKET, "expected ']' after array size"
+            )
+        if not dimensions:
+            raise ParseError(
+                "expected '[' after array element type", self.stream.peek()
+            )
+        return NewArrayExpr(
+            element_type,
+            dimensions,
+            line=start.line,
+            column=start.column,
+        )
 
     def _arguments(self) -> list[Expr]:
         arguments: list[Expr] = []

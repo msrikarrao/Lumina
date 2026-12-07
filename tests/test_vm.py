@@ -183,6 +183,27 @@ class VirtualMachineTests(unittest.TestCase):
         output, _ = execute(source, "4\n7\n9\n")
         self.assertEqual(output, "Number: Number: Number: 5 1.0 Lumina [4, 7, 9]\n")
 
+    def test_sized_array_allocation_initializes_elements_with_type_defaults(
+        self,
+    ) -> None:
+        output, _ = execute(
+            """
+            fn main() -> void {
+                int[] numbers = new int[3];
+                bool[] flags = new bool[2];
+                numbers[1] = 7;
+                println(numbers, flags, array.len(numbers));
+            }
+            """
+        )
+        self.assertEqual(output, "[0, 7, 0] [false, false] 3\n")
+
+    def test_sized_array_allocation_rejects_negative_size(self) -> None:
+        with self.assertRaisesRegex(
+            LuminaRuntimeError, "array size cannot be negative"
+        ):
+            execute("fn main() -> void { int[] values = new int[-1]; }")
+
     def test_multiply_divide_and_remainder_compound_assignments(self) -> None:
         source = """
         fn main() -> void {

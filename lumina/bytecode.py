@@ -25,6 +25,7 @@ from lumina.ast import (
     LiteralExpr,
     MemberExpr,
     NameExpr,
+    NewArrayExpr,
     NewExpr,
     Program,
     ReturnStmt,
@@ -70,8 +71,10 @@ class Op(Enum):
     CALL = auto()
     CALL_MODULE = auto()
     ARRAY_BUILD = auto()
+    ARRAY_NEW = auto()
     ARRAY_GET = auto()
     ARRAY_SET = auto()
+    ARRAY_COMPOUND = auto()
     NEW_OBJECT = auto()
     GET_FIELD = auto()
     SET_FIELD = auto()
@@ -600,12 +603,6 @@ class BytecodeCompiler:
                 )
             return
         if isinstance(expression, CompoundAssignExpr):
-            if not isinstance(expression.target, MemberExpr):
-                raise ValueError("unvalidated compound field assignment")
-            self._compile_expression(expression.target.object)
-            self._emit(Op.DUP, node=expression)
-            self._emit(Op.GET_FIELD, expression.target.name, expression)
-            self._compile_expression(expression.value)
             operation = {
                 "+": Op.ADD,
                 "-": Op.SUBTRACT,
@@ -613,13 +610,34 @@ class BytecodeCompiler:
                 "/": Op.DIVIDE,
                 "%": Op.MODULO,
             }[expression.operator]
-            self._emit(operation, node=expression)
-            self._emit(Op.SET_FIELD, expression.target.name, expression)
-            return
+            if isinstance(expression.target, MemberExpr):
+                self._compile_expression(expression.target.object)
+                self._emit(Op.DUP, node=expression)
+                self._emit(Op.GET_FIELD, expression.target.name, expression)
+                self._compile_expression(expression.value)
+                self._emit(operation, node=expression)
+                self._emit(Op.SET_FIELD, expression.target.name, expression)
+                return
+            if isinstance(expression.target, IndexExpr):
+                self._compile_expression(expression.target.array)
+                self._compile_expression(expression.target.index)
+                self._compile_expression(expression.value)
+                self._emit(Op.ARRAY_COMPOUND, expression.operator, expression)
+                return
+            raise ValueError("unvalidated compound assignment target")
         if isinstance(expression, ArrayLiteralExpr):
             for element in expression.elements:
                 self._compile_expression(element)
             self._emit(Op.ARRAY_BUILD, len(expression.elements), expression)
+            return
+        if isinstance(expression, NewArrayExpr):
+            for size in expression.dimensions:
+                self._compile_expression(size)
+            self._emit(
+                Op.ARRAY_NEW,
+                (expression.element_type, len(expression.dimensions)),
+                expression,
+            )
             return
         if isinstance(expression, IndexExpr):
             self._compile_expression(expression.array)

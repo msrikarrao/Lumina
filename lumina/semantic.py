@@ -27,6 +27,7 @@ from lumina.ast import (
     LiteralExpr,
     MemberExpr,
     NameExpr,
+    NewArrayExpr,
     NewExpr,
     Node,
     Program,
@@ -947,6 +948,19 @@ class SemanticAnalyzer:
             )
             return expression.class_name
 
+        if isinstance(expression, NewArrayExpr):
+            if not self._is_valid_array_value_type(expression.element_type):
+                self._fail(
+                    "SEM009",
+                    f"invalid array element type {expression.element_type!r}",
+                    expression,
+                )
+            for size in expression.dimensions:
+                size_type = self._expression_type(size)
+                if size_type != "int":
+                    self._type_mismatch("int", size_type, "array size", size)
+            return expression.element_type + "[]" * len(expression.dimensions)
+
         if isinstance(expression, ThisExpr):
             if self.current_class is None or not self.in_constructor:
                 self._fail(
@@ -970,32 +984,38 @@ class SemanticAnalyzer:
                 else None
             )
             if not expression.elements:
-                if expected_element_type not in _ARRAY_ELEMENT_TYPES:
+                if (
+                    expected_element_type is None
+                    or not self._is_valid_array_value_type(expected_element_type)
+                ):
                     self._fail(
                         "SEM001",
                         "empty array literal requires an expected array type",
                         expression,
                     )
-                return f"{expected_element_type}[]"
+                return expected_type
             element_type = expected_element_type
             for element in expression.elements:
-                actual_type = self._expression_type(element)
-                if actual_type == "null" and element_type == "string":
-                    continue
-                if actual_type not in _ARRAY_ELEMENT_TYPES:
+                actual_type = self._expression_type(
+                    element, expected_type=element_type
+                )
+                if actual_type == "null" and element_type is None:
                     self._fail(
                         "SEM001",
-                        "array elements must have one primitive non-void type",
+                        "array elements need an expected reference type for null",
                         element,
                     )
                 if element_type is None:
+                    if not self._is_valid_array_value_type(actual_type):
+                        self._fail(
+                            "SEM001",
+                            "array elements must have one non-void value type",
+                            element,
+                        )
                     element_type = actual_type
-                elif actual_type != element_type:
-                    self._type_mismatch(
-                        element_type,
-                        actual_type,
-                        "array element",
-                        element,
+                else:
+                    self._require_assignable(
+                        element_type, actual_type, "array element", element
                     )
             return f"{element_type}[]"
 
@@ -1196,21 +1216,18 @@ class SemanticAnalyzer:
                 return field_type
             if isinstance(expression.target, IndexExpr):
                 target = expression.target
-                if isinstance(target.array, NameExpr):
-                    symbol = self._find_variable(target.array.name)
-                    if symbol is None:
-                        self._fail(
-                            "SEM002",
-                            f"undeclared variable {target.array.name!r}",
-                            target.array,
-                        )
-                    if symbol.is_const:
-                        self._fail(
-                            "SEM003",
-                            f"cannot modify elements of const array "
-                            f"{target.array.name!r}",
-                            target.array,
-                        )
+                root_name = self._root_variable_name(target.array)
+                symbol = (
+                    self._find_variable(root_name)
+                    if root_name is not None
+                    else None
+                )
+                if symbol is not None and symbol.is_const:
+                    self._fail(
+                        "SEM003",
+                        f"cannot modify elements of const array {root_name!r}",
+                        target.array,
+                    )
                 element_type = self._expression_type(target)
                 value_type = self._expression_type(
                     expression.value, expected_type=element_type
@@ -1269,32 +1286,61 @@ class SemanticAnalyzer:
             return symbol.type_name
 
         if isinstance(expression, CompoundAssignExpr):
-            if not isinstance(expression.target, MemberExpr):
-                self._fail(
-                    "SEM009",
-                    "compound assignment target must be an object field",
-                    expression.target,
+            if isinstance(expression.target, IndexExpr):
+                root_name = self._root_variable_name(expression.target.array)
+                symbol = (
+                    self._find_variable(root_name)
+                    if root_name is not None
+                    else None
                 )
-            root_name = self._root_variable_name(expression.target)
-            symbol = self._find_variable(root_name) if root_name is not None else None
-            if symbol is not None and symbol.is_const:
-                self._fail(
-                    "SEM003",
-                    f"cannot modify fields through const object {root_name!r}",
-                    expression.target,
+                if symbol is not None and symbol.is_const:
+                    self._fail(
+                        "SEM003",
+                        f"cannot modify elements of const array {root_name!r}",
+                        expression.target,
+                    )
+                target_type = self._expression_type(expression.target)
+                value_type = self._expression_type(expression.value)
+                result_type = self._binary_type(
+                    expression.operator, target_type, value_type, expression
                 )
-            field_type = self._expression_type(expression.target)
-            value_type = self._expression_type(expression.value)
-            result_type = self._binary_type(
-                expression.operator, field_type, value_type, expression
+                self._require_assignable(
+                    target_type,
+                    result_type,
+                    "compound array element assignment",
+                    expression,
+                )
+                return target_type
+            if isinstance(expression.target, MemberExpr):
+                root_name = self._root_variable_name(expression.target)
+                symbol = (
+                    self._find_variable(root_name)
+                    if root_name is not None
+                    else None
+                )
+                if symbol is not None and symbol.is_const:
+                    self._fail(
+                        "SEM003",
+                        f"cannot modify fields through const object {root_name!r}",
+                        expression.target,
+                    )
+                field_type = self._expression_type(expression.target)
+                value_type = self._expression_type(expression.value)
+                result_type = self._binary_type(
+                    expression.operator, field_type, value_type, expression
+                )
+                self._require_assignable(
+                    field_type,
+                    result_type,
+                    "compound field assignment",
+                    expression,
+                )
+                return field_type
+            self._fail(
+                "SEM009",
+                "compound assignment target must be a field or array element",
+                expression.target,
             )
-            self._require_assignable(
-                field_type,
-                result_type,
-                "compound field assignment",
-                expression,
-            )
-            return field_type
 
         if isinstance(expression, UnaryExpr):
             if (
@@ -1547,6 +1593,27 @@ class SemanticAnalyzer:
                 f"{module_name};'",
                 member.object,
             )
+        if module_name == "array" and member.name == "len":
+            if len(arguments) != 1:
+                self._fail(
+                    "SEM004",
+                    f"array.len expects 1 argument(s), got {len(arguments)}",
+                    call,
+                )
+            argument = arguments[0]
+            expected_type = (
+                "int[]"
+                if isinstance(argument, ArrayLiteralExpr) and not argument.elements
+                else None
+            )
+            argument_type = self._expression_type(
+                argument, expected_type=expected_type
+            )
+            if not argument_type.endswith("[]"):
+                self._type_mismatch(
+                    "array", argument_type, "arguments to array.len", argument
+                )
+            return "int"
         overloads = module.get(member.name)
         if overloads is None:
             self._fail(
@@ -1712,9 +1779,13 @@ class SemanticAnalyzer:
     def _common_ternary_type(self, left: str, right: str, node: Node) -> str:
         if left == right:
             return left
-        if left == "null" and (right == "string" or right in self.classes):
+        if left == "null" and (
+            right == "string" or right in self.classes or right.endswith("[]")
+        ):
             return right
-        if right == "null" and (left == "string" or left in self.classes):
+        if right == "null" and (
+            left == "string" or left in self.classes or left.endswith("[]")
+        ):
             return left
         if left in self.classes and right in self.classes:
             ancestors: set[str] = set()
@@ -1736,16 +1807,18 @@ class SemanticAnalyzer:
 
     def _same_equality_type(self, left: str, right: str) -> bool:
         if left == right and (
-            left in _VALUE_TYPES | {"null"} or left in self.classes
+            left in _VALUE_TYPES | {"null"}
+            or left in self.classes
+            or left.endswith("[]")
         ):
             return True
-        if (left == "null" and right == "string") or (
-            left == "string" and right == "null"
+        if left == "null" and (
+            right == "string" or right in self.classes or right.endswith("[]")
         ):
             return True
-        if left == "null" and right in self.classes:
-            return True
-        if right == "null" and left in self.classes:
+        if right == "null" and (
+            left == "string" or left in self.classes or left.endswith("[]")
+        ):
             return True
         return (
             left in self.classes
@@ -1765,6 +1838,7 @@ class SemanticAnalyzer:
             expected == actual
             or (expected == "string" and actual == "null")
             or (expected in self.classes and actual == "null")
+            or (expected.endswith("[]") and actual == "null")
             or (
                 expected in self.classes
                 and actual in self.classes
@@ -1792,11 +1866,10 @@ class SemanticAnalyzer:
     def _checked_type(self, type_ref: TypeRef, allow_void: bool) -> str:
         type_name = type_ref.name
         if type_name.endswith("[]"):
-            element_type = type_name[:-2]
-            if element_type not in _ARRAY_ELEMENT_TYPES:
+            if not self._is_valid_array_value_type(type_name):
                 self._fail(
                     "SEM009",
-                    f"invalid array element type {element_type!r}",
+                    f"invalid array element type {self._array_base_type(type_name)!r}",
                     type_ref,
                 )
             return type_name
@@ -1810,9 +1883,22 @@ class SemanticAnalyzer:
             )
         return type_name
 
+    def _array_base_type(self, type_name: str) -> str:
+        while type_name.endswith("[]"):
+            type_name = type_name[:-2]
+        return type_name
+
+    def _is_valid_array_value_type(self, type_name: str) -> bool:
+        base_type = self._array_base_type(type_name)
+        return base_type in _VALUE_TYPES or base_type in self.classes
+
     def _root_variable_name(self, expression: Expr) -> str | None:
-        while isinstance(expression, MemberExpr):
-            expression = expression.object
+        while isinstance(expression, (MemberExpr, IndexExpr)):
+            expression = (
+                expression.object
+                if isinstance(expression, MemberExpr)
+                else expression.array
+            )
         return expression.name if isinstance(expression, NameExpr) else None
 
     def _declare_local(

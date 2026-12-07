@@ -64,10 +64,104 @@ class ArrayTests(unittest.TestCase):
         """
         self.assertEqual(execute(source), "9\n")
 
+    def test_multidimensional_arrays_support_allocation_literals_and_classes(
+        self,
+    ) -> None:
+        source = """
+        class Account { public int balance; }
+        class Grid {
+            public fn echo(int[][] values) -> int[][] { return values; }
+        }
+        fn echo(string[][] values) -> string[][] { return values; }
+        fn main() -> void {
+            int[][] matrix = new int[2][3];
+            matrix[1][2] = 8;
+            int[][][] cube = new int[2][2][2];
+            cube[1][0][1] = 5;
+            int[][] literal = [[1, 2], [3, 4]];
+            float[][] decimals = new float[1][2];
+            bool[][] flags = new bool[1][1];
+            string[][] words = new string[2][2];
+            Account[][] accounts = new Account[1][2];
+            Account[][] accountLiterals = [[new Account()], [null]];
+            Account account = new Account();
+            Grid grid = new Grid();
+            accounts[0][0] = account;
+            accounts[0][0].balance = 9;
+            int[][] methodResult = grid.echo(matrix);
+            string[][] selected = true ? words : null;
+            switch (array.len(matrix)) {
+                case 2: matrix[0][1] = 7; break;
+                default: break;
+            }
+            println(
+                matrix, methodResult, cube, literal, decimals, flags,
+                echo(selected),
+                array.len(accounts),
+                array.len(accounts[0]), accounts[0][0].balance,
+                accountLiterals
+            );
+        }
+        """
+        analyze(parse(source))
+        self.assertEqual(
+            execute(source),
+            "[[0, 7, 0], [0, 0, 8]] [[0, 7, 0], [0, 0, 8]] "
+            "[[[0, 0], [0, 0]], [[0, 5], [0, 0]]] "
+            "[[1, 2], [3, 4]] [[0.0, 0.0]] [[false]] "
+            "[[null, null], [null, null]] 1 2 9 "
+            "[[Account{balance: 0}], [null]]\n",
+        )
+
+    def test_multidimensional_array_types_and_const_mutation(self) -> None:
+        analyze(
+            parse(
+                "class Account {} fn accepts(Account[][] value) -> Account[][] "
+                "{ return value; } fn main() -> void { "
+                "Account[][] values = new Account[2][3]; "
+                "values = accepts(values); }"
+            )
+        )
+        with self.assertRaisesRegex(
+            SemanticError, "cannot modify elements of const array 'values'"
+        ):
+            analyze(
+                parse(
+                    "fn main() -> void { const int[][] values = new int[1][1]; "
+                    "values[0][0] = 1; }"
+                )
+            )
+
+    def test_compound_assignment_updates_indexed_array_elements_once(self) -> None:
+        source = """
+        int indexCalls = 0;
+        fn nextIndex() -> int {
+            indexCalls += 1;
+            return 0;
+        }
+        fn main() -> void {
+            int[][] values = new int[1][1];
+            values[nextIndex()][nextIndex()] += 5;
+            println(values, indexCalls);
+        }
+        """
+        analyze(parse(source))
+        self.assertEqual(execute(source), "[[5]] 2\n")
+        with self.assertRaisesRegex(
+            SemanticError, "cannot modify elements of const array 'values'"
+        ):
+            analyze(
+                parse(
+                    "fn main() -> void { const int[][] values = new int[1][1]; "
+                    "values[0][0] += 1; }"
+                )
+            )
+
     def test_rejects_bad_array_types_literals_and_indexes(self) -> None:
         invalid_sources = (
             "void[] values;",
-            "int[][] values;",
+            "void[][] values;",
+            "fn main() -> void { int[][] values = new int[2][true]; }",
             "fn main() -> void { int[] values = [1, 2.0]; }",
             "fn main() -> void { int value = [1][0.5]; }",
             "fn main() -> void { int value = [1][true]; }",
@@ -115,13 +209,16 @@ class ArrayTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), expected)
         with self.assertRaisesRegex(LuminaRuntimeError, "array index -1 out of bounds"):
             execute("fn main() -> void { int[] values = [1]; values[-1] = 2; }")
+        with self.assertRaisesRegex(LuminaRuntimeError, "cannot index null"):
+            execute("fn main() -> void { int[] values = null; println(values[0]); }")
 
     def test_cli_inspection_and_execution_support_arrays(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source_path = Path(directory) / "arrays.lum"
             source_path.write_text(
-                "fn main() -> void { "
-                "int[] values = [4, 5]; println(array.len(values), values[0]); }",
+                "fn main() -> void { int[][] values = new int[2][2]; "
+                "values[0][0] = 4; "
+                "println(array.len(values), values[0][0], [[5]][0][0]); }",
                 encoding="utf-8",
             )
             output = io.StringIO()
@@ -133,16 +230,18 @@ class ArrayTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main([str(source_path), "--ast"]), 0)
             self.assertIn("ArrayLiteralExpr", output.getvalue())
+            self.assertIn("NewArrayExpr", output.getvalue())
 
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main([str(source_path), "--bytecode"]), 0)
             self.assertIn("ARRAY_BUILD", output.getvalue())
+            self.assertIn("ARRAY_NEW", output.getvalue())
 
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main([str(source_path)]), 0)
-            self.assertEqual(output.getvalue(), "2 4\n")
+            self.assertEqual(output.getvalue(), "2 4 5\n")
 
 
 if __name__ == "__main__":

@@ -186,6 +186,48 @@ class VirtualMachine:
                 del self.stack[-count:]
             self.stack.append(_ArrayObject(values))
             return
+        if op is Op.ARRAY_NEW:
+            operand = instruction.operand
+            if (
+                not isinstance(operand, tuple)
+                or len(operand) != 2
+                or not isinstance(operand[0], str)
+                or type(operand[1]) is not int
+                or operand[1] < 1
+            ):
+                self._raise_runtime_error(frame, instruction, "invalid array type")
+            element_type, dimension_count = operand
+            valid_element_type = element_type in {
+                "int", "float", "bool", "char", "string"
+            } or (
+                self.program is not None
+                and element_type in self.program.class_fields
+            )
+            if not valid_element_type:
+                self._raise_runtime_error(frame, instruction, "invalid array type")
+            reversed_sizes = [
+                self._pop(frame, instruction) for _ in range(dimension_count)
+            ]
+            sizes = list(reversed(reversed_sizes))
+            if any(type(size) is not int for size in sizes):
+                self._raise_runtime_error(
+                    frame, instruction, "array size must be an int"
+                )
+            if any(size < 0 for size in sizes):
+                self._raise_runtime_error(
+                    frame, instruction, "array size cannot be negative"
+                )
+            default_value = self._default_array_value(element_type)
+
+            def build_array(depth: int) -> _ArrayObject:
+                if depth == len(sizes) - 1:
+                    return _ArrayObject([default_value] * sizes[depth])
+                return _ArrayObject(
+                    [build_array(depth + 1) for _ in range(sizes[depth])]
+                )
+
+            self.stack.append(build_array(0))
+            return
         if op is Op.ARRAY_GET:
             index = self._pop(frame, instruction)
             array = self._pop(frame, instruction)
@@ -197,6 +239,36 @@ class VirtualMachine:
             array = self._pop(frame, instruction)
             self._array_set(frame, instruction, array, index, value)
             self.stack.append(value)
+            return
+        if op is Op.ARRAY_COMPOUND:
+            operations = {
+                "+": Op.ADD,
+                "-": Op.SUBTRACT,
+                "*": Op.MULTIPLY,
+                "/": Op.DIVIDE,
+                "%": Op.MODULO,
+            }
+            if not isinstance(instruction.operand, str):
+                self._raise_runtime_error(
+                    frame, instruction, "invalid compound array operator"
+                )
+            operation = operations.get(instruction.operand)
+            if operation is None:
+                self._raise_runtime_error(
+                    frame, instruction, "invalid compound array operator"
+                )
+            value = self._pop(frame, instruction)
+            index = self._pop(frame, instruction)
+            array = self._pop(frame, instruction)
+            current_value = self._array_get(frame, instruction, array, index)
+            binary_instruction = Instruction(
+                operation, line=instruction.line, column=instruction.column
+            )
+            result = self._binary_operation(
+                frame, binary_instruction, current_value, value
+            )
+            self._array_set(frame, instruction, array, index, result)
+            self.stack.append(result)
             return
         if op is Op.NEW_OBJECT:
             operand = instruction.operand
@@ -862,6 +934,8 @@ class VirtualMachine:
         return str(value)
 
     def _default_field_value(self, type_name: str) -> object:
+        if type_name.endswith("[]"):
+            return None
         if self.program is not None and type_name in self.program.class_fields:
             return None
         return {
@@ -871,6 +945,19 @@ class VirtualMachine:
             "char": "\0",
             "string": "",
         }.get(type_name, _UNINITIALIZED)
+
+    def _default_array_value(self, element_type: str) -> object:
+        if element_type == "string" or (
+            self.program is not None
+            and element_type in self.program.class_fields
+        ):
+            return None
+        return {
+            "int": 0,
+            "float": 0.0,
+            "bool": False,
+            "char": "\0",
+        }[element_type]
 
     def _object_get(
         self,
@@ -934,7 +1021,12 @@ class VirtualMachine:
         index: object,
     ) -> object:
         if not isinstance(array, _ArrayObject):
-            self._raise_runtime_error(frame, instruction, "index target is not an array")
+            message = (
+                "cannot index null"
+                if array is None
+                else "index target is not an array"
+            )
+            self._raise_runtime_error(frame, instruction, message)
         if type(index) is not int:
             self._raise_runtime_error(frame, instruction, "array index must be an int")
         if index < 0 or index >= len(array.values):
@@ -954,7 +1046,12 @@ class VirtualMachine:
         value: object,
     ) -> None:
         if not isinstance(array, _ArrayObject):
-            self._raise_runtime_error(frame, instruction, "index target is not an array")
+            message = (
+                "cannot index null"
+                if array is None
+                else "index target is not an array"
+            )
+            self._raise_runtime_error(frame, instruction, message)
         if type(index) is not int:
             self._raise_runtime_error(frame, instruction, "array index must be an int")
         if index < 0 or index >= len(array.values):

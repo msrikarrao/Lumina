@@ -174,6 +174,12 @@ class NewExpr(Node):
 
 
 @dataclass(frozen=True)
+class NewArrayExpr(Node):
+    element_type: str
+    dimensions: list[Expr]
+
+
+@dataclass(frozen=True)
 class ArrayLiteralExpr(Node):
     elements: list[Expr]
 
@@ -240,6 +246,7 @@ Expr: TypeAlias = (
     | ThisExpr
     | SuperExpr
     | NewExpr
+    | NewArrayExpr
     | ArrayLiteralExpr
     | IndexExpr
     | IncrementExpr
