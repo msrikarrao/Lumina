@@ -1,7 +1,7 @@
-import string;
+import String;
 fn main() -> void{
     int[] arr = [0, 0, 0, 0, 0];
-    for (int i = 0; i < array.len(arr); i++) arr[i] = string.toInt(input("Enter a number: "));
+    for (int i = 0; i < array.len(arr); i++) arr[i] = String.toInt(input("Enter a number: "));
     println(arr);
     int n = array.len(arr);
     for (int i = 0; i < n - 1; i++){

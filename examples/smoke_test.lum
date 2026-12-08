@@ -1,5 +1,5 @@
 import math;
-import string;
+import String;
 import io;
 
 fn computeScore(float rawDelta, float scaleFactor) -> float {
@@ -10,12 +10,12 @@ fn computeScore(float rawDelta, float scaleFactor) -> float {
 }
 
 fn formatReport(string label, float delta, float score) -> string {
-    const string scoreText = string.toString(score);
-    const string prefix = string.concat(label, " | delta=");
-    const string mid = string.concat(prefix, string.toString(delta));
-    const string withScore = string.concat(mid, " | score=");
-    const string line = string.concat(withScore, scoreText);
-    const string tag = string.substr(label, 0, math.min(string.len(label), 6));
+    const string scoreText = String.toString(score);
+    const string prefix = String.concat(label, " | delta=");
+    const string mid = String.concat(prefix, String.toString(delta));
+    const string withScore = String.concat(mid, " | score=");
+    const string line = String.concat(withScore, scoreText);
+    const string tag = String.substr(label, 0, math.min(String.len(label), 6));
     println(tag);
     println(line);
     return line;
@@ -25,9 +25,12 @@ fn main() -> void {
     const float delta = -42.0;
     const float scale = 1.25;
     const float score = computeScore(delta, scale);
+    println("Lumina status");
+    println("All systems operational");
+    println("Ready");
     const string report = formatReport("lumina-v0.1", delta, score);
     io.writeFile("lumina_smoke_test.txt", report);
     const string loaded = io.readFile("lumina_smoke_test.txt");
-    const int length = string.len(loaded);
-    println(string.concat("Saved characters: ", string.toString(length)));
+    const int length = String.len(loaded);
+    println(String.concat("Saved characters: ", String.toString(length)));
 }

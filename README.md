@@ -112,8 +112,26 @@ python -m pip install -e .
 lumina examples\factorial.lum
 ```
 
+## VS Code syntax highlighting
+
+The `vscode-lumina` folder contains a local VS Code language extension for
+`.lum` files, including syntax highlighting, colored variable names with
+distinctly colored const variables, green module names in import statements,
+and comment/bracket support.
+Package and install it from the project directory:
+
+```powershell
+Push-Location vscode-lumina
+npx --yes @vscode/vsce package
+Pop-Location
+code --install-extension vscode-lumina\lumina-language-0.1.2.vsix
+```
+
+Reload VS Code, then open a `.lum` file. The editor theme determines the exact
+colors.
+
 The CLI also supports `--tokens`, `--ast`, and `--bytecode` for inspecting a
-`.lum` file. Built-in `math`, `io`, and `string` modules require top-level
+`.lum` file. Built-in `math`, `io`, and `String` modules require top-level
 imports, such as `import math;`. Array operations and `array.len` do not.
 
 `print(...)` writes its arguments on the current line without adding a newline.

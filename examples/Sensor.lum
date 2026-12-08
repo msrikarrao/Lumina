@@ -1,5 +1,5 @@
 import math;
-import string;
+import String;
 
 class Sensor {
     private string label;
@@ -16,8 +16,8 @@ class Sensor {
         return reading;
     }
     public fn describe() -> string {
-        const string head = string.concat(label, " -> ");
-        return string.concat(head, string.toString(reading));
+        const string head = String.concat(label, " -> ");
+        return String.concat(head, String.toString(reading));
     }
 }
 
@@ -37,8 +37,8 @@ fn runBatch(ClampedSensor sensor, int steps, float stepDelta) -> void {
         sensor.record(stepDelta);
     }
     const bool atCap = sensor.getReading() >= 50.0;
-    if (atCap) println(string.concat("[CAPPED] ", sensor.describe()));
-    else println(string.concat("[ACTIVE] ", sensor.describe()));
+    if (atCap) println(String.concat("[CAPPED] ", sensor.describe()));
+    else println(String.concat("[ACTIVE] ", sensor.describe()));
 }
 fn main() -> void {
     const ClampedSensor tempSensor = new ClampedSensor("temp_01", 20.0, 50.0);

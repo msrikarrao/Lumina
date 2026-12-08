@@ -1,0 +1,40 @@
+{
+  "name": "lumina-language",
+  "displayName": "Lumina Language",
+  "description": "Syntax highlighting and editor support for Lumina source files.",
+  "version": "0.1.2",
+  "publisher": "lumina-language",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/msrikarrao/lumina.git",
+    "directory": "vscode-lumina"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "lumina",
+        "aliases": [
+          "Lumina",
+          "lum"
+        ],
+        "extensions": [
+          ".lum"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lumina",
+        "scopeName": "source.lumina",
+        "path": "./syntaxes/lumina.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,13 +1,13 @@
 import io;
-import string;
+import String;
 
 fn main() -> void {
     string contents = io.readFile("examples/modules/input.txt");
     io.writeFile("examples/modules/output.txt", contents);
     println(
-        string.concat(
+        String.concat(
             "copied ",
-            string.toString(string.len(contents))
+            String.toString(String.len(contents))
         )
     );
 }

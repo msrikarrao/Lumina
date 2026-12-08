@@ -16,12 +16,21 @@ if __package__ in {None, ""}:
     if project_directory not in sys.path:
         sys.path.insert(0, project_directory)
 
+from lumina.ansi import init as _ansi_init, styled
 from lumina.ast import format_ast
 from lumina.bytecode import compile_program, format_bytecode
 from lumina.lexer import LexError, Lexer, format_tokens
 from lumina.parser import ParseError, Parser
 from lumina.semantic import SemanticError
 from lumina.vm import LuminaRuntimeError, VirtualMachine
+
+
+def _header(text: str) -> str:
+    return styled(text, "cyan", bold=True)
+
+
+def _error(text: str) -> str:
+    return styled(text, "red", bold=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,39 +45,51 @@ def main(argv: list[str] | None = None) -> int:
     inspection.add_argument(
         "--bytecode", action="store_true", help="compile and print bytecode"
     )
+    color = argument_parser.add_mutually_exclusive_group()
+    color.add_argument("--color", action="store_true", help="force ANSI colors")
+    color.add_argument("--no-color", action="store_true", help="disable ANSI colors")
     args = argument_parser.parse_args(argv)
+    if args.color:
+        _ansi_init(force=True)
+    elif args.no_color:
+        _ansi_init(force=False)
+    else:
+        _ansi_init()
 
     if args.file.suffix.lower() != ".lum":
-        print("lumina: source file must use the .lum extension", file=sys.stderr)
+        print(_error("lumina: source file must use the .lum extension"), file=sys.stderr)
         return 2
     try:
         source = args.file.read_text(encoding="utf-8")
     except OSError as error:
-        print(f"lumina: cannot read {args.file}: {error}", file=sys.stderr)
+        print(_error(f"lumina: cannot read {args.file}: {error}"), file=sys.stderr)
         return 2
 
     try:
         tokens = Lexer(source).scan_tokens()
         if args.tokens:
+            print(_header(f"=== tokens: {args.file} ==="))
             print(format_tokens(tokens))
             return 0
         program = Parser(tokens).parse()
         if args.ast:
+            print(_header(f"=== ast: {args.file} ==="))
             print(format_ast(program))
             return 0
         bytecode = compile_program(program)
     except (LexError, ParseError, SemanticError) as error:
-        print(f"lumina: {error}", file=sys.stderr)
+        print(_error(f"lumina: {error}"), file=sys.stderr)
         return 1
 
     if args.bytecode:
+        print(_header(f"=== bytecode: {args.file} ==="))
         print(format_bytecode(bytecode))
         return 0
 
     try:
         VirtualMachine().run(bytecode)
     except LuminaRuntimeError as error:
-        print(f"lumina: {error}", file=sys.stderr)
+        print(_error(f"lumina: {error}"), file=sys.stderr)
         return 1
     return 0
 

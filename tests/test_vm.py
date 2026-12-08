@@ -30,12 +30,12 @@ class VirtualMachineTests(unittest.TestCase):
     def test_direct_string_character_indexing(self) -> None:
         output, _ = execute(
             """
-            import string;
+            import String;
             fn main() -> void {
                 string text = "Lumina";
                 char first = text[0];
                 println(first, text[1], text[5]);
-                for (int i = 0; i < string.len(text); i++) {
+                for (int i = 0; i < String.len(text); i++) {
                     print(text[i]);
                 }
             }
@@ -168,6 +168,19 @@ class VirtualMachineTests(unittest.TestCase):
         )
         self.assertEqual(output, "hello1 2!\n\n")
 
+    def test_print_does_not_duplicate_existing_boundary_whitespace(self) -> None:
+        output, _ = execute(
+            """
+            fn main() -> void {
+                string name = "World";
+                println("Hello ", name);
+                println("Hello", " World");
+                println("Hello", name);
+            }
+            """
+        )
+        self.assertEqual(output, "Hello World\nHello World\nHello World\n")
+
     def test_integer_division_and_remainder_truncate_toward_zero(self) -> None:
         output, _ = execute(
             "fn main() -> void { println(-7 / 3, -7 % 3, 7 / -3, 7 % -3); }"
@@ -176,7 +189,7 @@ class VirtualMachineTests(unittest.TestCase):
 
     def test_increment_add_assign_and_array_input_loop(self) -> None:
         source = """
-        import string;
+        import String;
         fn main() -> void {
             int total = 0;
             for (int i = 0; i < 4; i++) {
@@ -185,7 +198,7 @@ class VirtualMachineTests(unittest.TestCase):
             total -= 1;
             int[] numbers = [0, 0, 0];
             for (int index = 0; index < array.len(numbers); index++) {
-                numbers[index] = string.toInt(input("Number: "));
+                numbers[index] = String.toInt(input("Number: "));
             }
             float value = 1.5;
             value++;

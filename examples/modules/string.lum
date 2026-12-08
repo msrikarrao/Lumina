@@ -1,14 +1,14 @@
-import string;
+import String;
 
 fn main() -> void {
-    string word = string.concat("Lu", "mina");
+    string word = String.concat("Lu", "mina");
     println(
-        string.len(word),
-        string.substr(word, 1, 3),
-        string.toInt("42"),
-        string.toString(true),
-        string.toString('a'),
-        string.toString(1.25),
-        string.toString("x")
+        String.len(word),
+        String.substr(word, 1, 3),
+        String.toInt("42"),
+        String.toString(true),
+        String.toString('a'),
+        String.toString(1.25),
+        String.toString("x")
     );
 }

@@ -23,10 +23,10 @@ def execute(source: str) -> str:
 
 class ModuleTests(unittest.TestCase):
     def test_math_and_string_module_samples(self) -> None:
-        for module_name in ("math", "string"):
-            source_path = MODULE_EXAMPLES / f"{module_name}.lum"
+        for module_name, sample_name in (("math", "math"), ("String", "string")):
+            source_path = MODULE_EXAMPLES / f"{sample_name}.lum"
             expected = (
-                MODULE_EXAMPLES / "expected" / f"{module_name}.txt"
+                MODULE_EXAMPLES / "expected" / f"{sample_name}.txt"
             ).read_text(encoding="utf-8").rstrip()
             with self.subTest(module=module_name):
                 self.assertEqual(
@@ -42,11 +42,11 @@ class ModuleTests(unittest.TestCase):
             source_input = str(input_path).replace("\\", "\\\\")
             source_output = str(output_path).replace("\\", "\\\\")
             source = (
-                "import io; import string; "
+                "import io; import String; "
                 "fn main() -> void { "
                 f' string contents = io.readFile("{source_input}"); '
                 f' io.writeFile("{source_output}", contents); '
-                ' println(string.concat("copied ", string.toString(string.len(contents)))); '
+                ' println(String.concat("copied ", String.toString(String.len(contents)))); '
                 "}"
             )
             expected = (
@@ -89,6 +89,14 @@ class ModuleTests(unittest.TestCase):
                 "import unknown;",
                 "unknown module 'unknown'",
             ),
+            "old string module name": (
+                "import string;",
+                "unknown module 'string'",
+            ),
+            "removed term module": (
+                "import term;",
+                "unknown module 'term'",
+            ),
             "duplicate import": (
                 "import math; import math;",
                 "module 'math' is imported more than once",
@@ -103,8 +111,8 @@ class ModuleTests(unittest.TestCase):
     def test_conversion_and_math_domain_failures_are_runtime_errors(self) -> None:
         cases = (
             (
-                'import string; fn main() -> void { println(string.toInt("not a number")); }',
-                "string.toInt cannot convert",
+                'import String; fn main() -> void { println(String.toInt("not a number")); }',
+                "String.toInt cannot convert",
             ),
             (
                 "import math; fn main() -> void { println(math.sqrt(-1.0)); }",

@@ -1,6 +1,6 @@
 import math;
 import io;
-import string;
+import String;
 
 class Account {
     private int balance;
@@ -20,11 +20,11 @@ class Account {
     }
 
     public fn label() -> string {
-        return string.concat(owner, "!");
+        return String.concat(owner, "!");
     }
 
     public fn labelLength() -> int {
-        return string.len(label());
+        return String.len(label());
     }
 
     public fn saveLabel(string path) -> void {

@@ -1,4 +1,4 @@
-import string;
+import String;
 fn main() -> void{
     string s = "Hello";
     char first = s[0];

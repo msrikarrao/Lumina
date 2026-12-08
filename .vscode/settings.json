@@ -1,0 +1,24 @@
+{
+  "editor.tokenColorCustomizations": {
+    "textMateRules": [
+      {
+        "scope": "entity.name.namespace",
+        "settings": {
+          "foreground": "#00C853"
+        }
+      },
+      {
+        "scope": "variable.other.readwrite.lumina",
+        "settings": {
+          "foreground": "#9CDCFE"
+        }
+      },
+      {
+        "scope": "variable.other.constant.lumina",
+        "settings": {
+          "foreground": "#E5C07B"
+        }
+      }
+    ]
+  }
+}

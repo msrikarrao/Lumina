@@ -200,10 +200,10 @@ class ParserTests(unittest.TestCase):
         )
 
     def test_parses_top_level_module_imports(self) -> None:
-        program = parse("import math; import string;")
+        program = parse("import math; import String;")
         self.assertEqual(
             [declaration.module_name for declaration in program.declarations],
-            ["math", "string"],
+            ["math", "String"],
         )
         self.assertTrue(all(isinstance(item, ImportDecl) for item in program.declarations))
         with self.assertRaisesRegex(ParseError, "imports must appear before declarations"):

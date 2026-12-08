@@ -786,7 +786,7 @@ class BytecodeCompiler:
             elif isinstance(expression.callee, MemberExpr) and isinstance(
                 expression.callee.object, NameExpr
             ) and expression.callee.object.name in {
-                "math", "io", "string", "array"
+                "math", "io", "String", "array"
             }:
                 for argument in expression.arguments:
                     self._compile_expression(argument)

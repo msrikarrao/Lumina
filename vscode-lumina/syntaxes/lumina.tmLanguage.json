@@ -1,0 +1,229 @@
+{
+  "scopeName": "source.lumina",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#imports"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#modules"
+    },
+    {
+      "include": "#function-calls"
+    },
+    {
+      "include": "#variables"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "imports": {
+      "patterns": [
+        {
+          "name": "meta.import.lumina",
+          "begin": "\\b(import)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.import.lumina"
+            }
+          },
+          "end": ";",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.terminator.lumina"
+            }
+          },
+          "patterns": [
+            {
+              "name": "entity.name.namespace",
+              "match": "\\b(?:math|io|String|array|term)\\b"
+            }
+          ]
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.lumina",
+          "begin": "//",
+          "end": "$"
+        },
+        {
+          "name": "comment.block.lumina",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.lumina",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.lumina",
+              "match": "\\\\(?:[nrt0\\\\\"']|.)"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.lumina",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.lumina",
+              "match": "\\\\(?:[nrt0\\\\\"']|.)"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "name": "constant.numeric.lumina",
+      "match": "\\b(?:[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\b"
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "name": "meta.declaration.variable.constant.lumina",
+          "match": "\\b(const)\\s+([A-Z][A-Za-z0-9_]*(?:\\s*\\[\\])?)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.lumina"
+            },
+            "2": {
+              "name": "entity.name.type.class.lumina"
+            },
+            "3": {
+              "name": "variable.other.constant.lumina"
+            }
+          }
+        },
+        {
+          "name": "meta.declaration.variable.constant.lumina",
+          "match": "\\b(const)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\s*\\[\\])?)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.lumina"
+            },
+            "2": {
+              "name": "storage.type.lumina"
+            },
+            "3": {
+              "name": "variable.other.constant.lumina"
+            }
+          }
+        },
+        {
+          "name": "entity.name.type.class.lumina",
+          "match": "\\b(?<=class\\s)[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "entity.name.function.lumina",
+          "match": "\\b(?<=fn\\s)[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "entity.name.type.class.lumina",
+          "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\b)"
+        },
+        {
+          "name": "entity.name.type.class.lumina",
+          "match": "\\b(?<=new\\s)[A-Z][A-Za-z0-9_]*"
+        },
+        {
+          "name": "meta.declaration.function.return-type.lumina",
+          "match": "(->)\\s*([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.lumina"
+            },
+            "2": {
+              "name": "entity.name.type.class.lumina"
+            }
+          }
+        },
+        {
+          "name": "meta.declaration.class.inheritance.lumina",
+          "match": "\\b(extends)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.lumina"
+            },
+            "2": {
+              "name": "entity.name.type.class.lumina"
+            }
+          }
+        }
+      ]
+    },
+    "types": {
+      "name": "storage.type.lumina",
+      "match": "\\b(?:int|float|bool|char|string|void)\\b"
+    },
+    "constants": {
+      "name": "constant.language.lumina",
+      "match": "\\b(?:true|false|null)\\b"
+    },
+    "keywords": {
+      "name": "keyword.control.lumina",
+      "match": "\\b(?:import|fn|class|new|this|extends|super|public|private|const|del|if|else|while|for|switch|case|default|break|continue|return)\\b"
+    },
+    "modules": {
+      "patterns": [
+        {
+          "name": "entity.name.namespace",
+          "match": "\\b(?:math|io|String|array|term)(?=\\s*\\.)"
+        },
+        {
+          "name": "support.function.builtin.lumina",
+          "match": "\\b(?:print|println|input)(?=\\s*\\()"
+        }
+      ]
+    },
+    "function-calls": {
+      "name": "entity.name.function.call.lumina",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+    },
+    "variables": {
+      "name": "variable.other.readwrite.lumina",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+    },
+    "operators": {
+      "name": "keyword.operator.lumina",
+      "match": "->|\\+\\+|--|\\+=|-=|\\*=|/=|%=|==|!=|<=|>=|&&|\\|\\||[+*/%<>=!?:-]"
+    },
+    "punctuation": {
+      "name": "punctuation.lumina",
+      "match": "[{}()\\[\\],.;]"
+    }
+  }
+}

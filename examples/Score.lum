@@ -1,4 +1,4 @@
-import string;
+import String;
 
 class Score {
     public string name;
@@ -33,7 +33,7 @@ fn main() -> void {
     while (i < array.len(board)) {
         Score s = board[i];
         string label = s.value >= 25 ? "winner" : "runner-up";
-        println(s.name, string.toString(s.value), label);
+        println(s.name, String.toString(s.value), label);
         i++;
     }
 

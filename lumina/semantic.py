@@ -50,7 +50,7 @@ _VALUE_TYPES = {"int", "float", "bool", "char", "string"}
 _ALL_TYPES = _VALUE_TYPES | {"void"}
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
-_MODULE_NAMES = {"math", "io", "string", "array"}
+_MODULE_NAMES = {"math", "io", "String", "array"}
 _ARRAY_ELEMENT_TYPES = _VALUE_TYPES
 _NOT_CONSTANT = object()
 
@@ -119,7 +119,7 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
         "readFile": (NativeSignature(("string",), "string"),),
         "writeFile": (NativeSignature(("string", "string"), "void"),),
     },
-    "string": {
+    "String": {
         "len": (NativeSignature(("string",), "int"),),
         "substr": (NativeSignature(("string", "int", "int"), "string"),),
         "concat": (NativeSignature(("string", "string"), "string"),),

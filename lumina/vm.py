@@ -42,6 +42,11 @@ class _ArrayObject:
     values: list[object]
 
 
+@dataclass
+class _CharArrayObject(_ArrayObject):
+    pass
+
+
 @dataclass(eq=False)
 class _Object:
     class_name: str
@@ -72,13 +77,13 @@ class VirtualMachine:
             ("math", "sqrt"): self._math_sqrt,
             ("io", "readFile"): self._io_read_file,
             ("io", "writeFile"): self._io_write_file,
-            ("string", "len"): self._string_len,
-            ("string", "substr"): self._string_substr,
-            ("string", "concat"): self._string_concat,
-            ("string", "toInt"): self._string_to_int,
-            ("string", "toFloat"): self._string_to_float,
-            ("string", "toChars"): self._string_to_chars,
-            ("string", "toString"): self._string_to_string,
+            ("String", "len"): self._string_len,
+            ("String", "substr"): self._string_substr,
+            ("String", "concat"): self._string_concat,
+            ("String", "toInt"): self._string_to_int,
+            ("String", "toFloat"): self._string_to_float,
+            ("String", "toChars"): self._string_to_chars,
+            ("String", "toString"): self._string_to_string,
             ("array", "len"): self._array_len,
         }
 
@@ -507,7 +512,19 @@ class VirtualMachine:
             del self.stack[-argument_count:]
 
         if name in {"print", "println"}:
-            rendered = " ".join(self._display_value(value) for value in arguments)
+            parts: list[str] = []
+            previous: str | None = None
+            for value in arguments:
+                part = self._display_value(value)
+                if (
+                    previous is not None
+                    and not previous[-1:].isspace()
+                    and not part[:1].isspace()
+                ):
+                    parts.append(" ")
+                parts.append(part)
+                previous = part
+            rendered = "".join(parts)
             self.stdout.write(rendered + ("\n" if name == "println" else ""))
             self.stack.append(None)
             return
@@ -706,7 +723,7 @@ class VirtualMachine:
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
         values = self._expect_native_string_arguments(
-            arguments, 1, "string.len", frame, instruction
+            arguments, 1, "String.len", frame, instruction
         )
         return self._checked_int(frame, instruction, len(values[0]))
 
@@ -715,7 +732,7 @@ class VirtualMachine:
     ) -> object:
         if len(arguments) != 3:
             self._raise_runtime_error(
-                frame, instruction, "string.substr expects 3 arguments"
+                frame, instruction, "String.substr expects 3 arguments"
             )
         value, start, length = arguments
         if (
@@ -724,11 +741,11 @@ class VirtualMachine:
             or type(length) is not int
         ):
             self._raise_runtime_error(
-                frame, instruction, "string.substr expects (string, int, int)"
+                frame, instruction, "String.substr expects (string, int, int)"
             )
         if start < 0 or length < 0 or start + length > len(value):
             self._raise_runtime_error(
-                frame, instruction, "string.substr range is out of bounds"
+                frame, instruction, "String.substr range is out of bounds"
             )
         return value[start : start + length]
 
@@ -736,7 +753,7 @@ class VirtualMachine:
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
         values = self._expect_native_string_arguments(
-            arguments, 2, "string.concat", frame, instruction
+            arguments, 2, "String.concat", frame, instruction
         )
         return values[0] + values[1]
 
@@ -744,14 +761,14 @@ class VirtualMachine:
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
         values = self._expect_native_string_arguments(
-            arguments, 1, "string.toInt", frame, instruction
+            arguments, 1, "String.toInt", frame, instruction
         )
         value = values[0]
         try:
             converted = int(value, 10)
         except ValueError:
             self._raise_runtime_error(
-                frame, instruction, f"string.toInt cannot convert {value!r}"
+                frame, instruction, f"String.toInt cannot convert {value!r}"
             )
         return self._checked_int(frame, instruction, converted)
 
@@ -759,23 +776,23 @@ class VirtualMachine:
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
         values = self._expect_native_string_arguments(
-            arguments, 1, "string.toFloat", frame, instruction
+            arguments, 1, "String.toFloat", frame, instruction
         )
         value = values[0]
         try:
             return float(value)
         except ValueError:
             self._raise_runtime_error(
-                frame, instruction, f"string.toFloat cannot convert {value!r}"
+                frame, instruction, f"String.toFloat cannot convert {value!r}"
             )
 
     def _string_to_chars(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
         values = self._expect_native_string_arguments(
-            arguments, 1, "string.toChars", frame, instruction
+            arguments, 1, "String.toChars", frame, instruction
         )
-        return _ArrayObject(list(values[0]))
+        return _CharArrayObject(list(values[0]))
 
     def _string_to_string(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
@@ -930,12 +947,13 @@ class VirtualMachine:
             return "null"
         if type(value) is bool:
             return "true" if value else "false"
+        if isinstance(value, _CharArrayObject):
+            return "[" + ", ".join(
+                f"'{item}'" for item in value.values
+            ) + "]"
         if isinstance(value, _ArrayObject):
             return "[" + ", ".join(
-                f"'{item}'"
-                if isinstance(item, str) and len(item) == 1
-                else self._display_value(item)
-                for item in value.values
+                self._display_value(item) for item in value.values
             ) + "]"
         if isinstance(value, _Object):
             fields = ", ".join(

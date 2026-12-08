@@ -1,5 +1,5 @@
 import math;
-import string;
+import String;
 
 class Shape {
     public string color;
@@ -15,7 +15,7 @@ class Shape {
     }
 
     public fn describe() -> string {
-        return string.concat(color, " shape");
+        return String.concat(color, " shape");
     }
 }
 
@@ -32,7 +32,7 @@ class Circle extends Shape {
     }
 
     public fn describe() -> string {
-        return string.concat(super.describe(), " (circle)");
+        return String.concat(super.describe(), " (circle)");
     }
 }
 
@@ -45,7 +45,7 @@ class TaggedCircle extends Circle {
     }
 
     public fn describe() -> string {
-        return string.concat(super.describe(), string.concat(" tag=", string.toString(tag)));
+        return String.concat(super.describe(), String.concat(" tag=", String.toString(tag)));
     }
 }
 
@@ -88,7 +88,7 @@ fn main() -> void {
 
     string label = tc.color;
     del label;
-    string label = string.concat("tag-", string.toString(tc.tag));
+    string label = String.concat("tag-", String.toString(tc.tag));
     println(label);
 
     int score = tc.tag;
@@ -98,5 +98,5 @@ fn main() -> void {
     }
 
     float r = math.sqrt(c.getArea());
-    println(string.toString(r));
+    println(String.toString(r));
 }
