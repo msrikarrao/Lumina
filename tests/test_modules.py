@@ -115,6 +115,15 @@ class ModuleTests(unittest.TestCase):
                 "String.toInt cannot convert",
             ),
             (
+                "import String; fn main() -> void { "
+                "char[] chars = String.toChars(null); }",
+                "String.toChars cannot convert null",
+            ),
+            (
+                'import String; fn main() -> void { println(String.toChars("a")[1]); }',
+                "array index 1 out of bounds for length 1",
+            ),
+            (
                 "import math; fn main() -> void { println(math.sqrt(-1.0)); }",
                 "math.sqrt domain error",
             ),
@@ -124,6 +133,30 @@ class ModuleTests(unittest.TestCase):
                 with self.assertRaises(LuminaRuntimeError) as raised:
                     execute(source)
                 self.assertIn(expected, str(raised.exception))
+
+    def test_to_chars_returns_mutable_char_array_and_empty_array(self) -> None:
+        source = """
+        import String;
+        fn main() -> void {
+            char[] chars = String.toChars("abc");
+            chars[1] = 'x';
+            const char[] fixed = String.toChars("ok");
+            println(chars, chars[0], chars[1], fixed, array.len(String.toChars("")));
+        }
+        """
+        self.assertEqual(execute(source), "['a', 'x', 'c'] a x ['o', 'k'] 0\n")
+
+    def test_to_chars_semantics_validate_arguments_elements_and_const(self) -> None:
+        invalid_sources = (
+            "import String; fn main() -> void { String.toChars(1); }",
+            'import String; fn main() -> void { char[] chars = String.toChars("a"); chars[0] = "b"; }',
+            'import String; fn main() -> void { char[] chars = String.toChars("a"); chars[true] = \'b\'; }',
+            'import String; fn main() -> void { const char[] chars = String.toChars("a"); chars[0] = \'b\'; }',
+        )
+        for source in invalid_sources:
+            with self.subTest(source=source):
+                with self.assertRaises(SemanticError):
+                    compile_program(parse(source))
 
     def test_file_failures_are_reported_as_runtime_errors(self) -> None:
         with self.assertRaisesRegex(LuminaRuntimeError, "io.readFile failed"):

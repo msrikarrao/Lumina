@@ -11,4 +11,7 @@ fn main() -> void {
         String.toString(1.25),
         String.toString("x")
     );
+    char[] chars = String.toChars(word);
+    chars[1] = 'X';
+    println(chars, chars[0], chars[1], array.len(String.toChars("")));
 }

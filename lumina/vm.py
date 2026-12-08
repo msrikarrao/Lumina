@@ -789,10 +789,17 @@ class VirtualMachine:
     def _string_to_chars(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
-        values = self._expect_native_string_arguments(
-            arguments, 1, "String.toChars", frame, instruction
-        )
-        return _CharArrayObject(list(values[0]))
+        self._expect_native_count(arguments, 1, frame, instruction)
+        value = arguments[0]
+        if value is None:
+            self._raise_runtime_error(
+                frame, instruction, "String.toChars cannot convert null"
+            )
+        if not isinstance(value, str):
+            self._raise_runtime_error(
+                frame, instruction, "String.toChars expects a string argument"
+            )
+        return _CharArrayObject(list(value))
 
     def _string_to_string(
         self, arguments: list[object], frame: _Frame, instruction: Instruction

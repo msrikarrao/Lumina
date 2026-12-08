@@ -1,6 +1,6 @@
 import String;
 fn main() -> void{
-    int[] arr = [0, 0, 0, 0, 0];
+    int[] arr = new int[10];
     for (int i = 0; i < array.len(arr); i++) arr[i] = String.toInt(input("Enter a number: "));
     println(arr);
     int n = array.len(arr);

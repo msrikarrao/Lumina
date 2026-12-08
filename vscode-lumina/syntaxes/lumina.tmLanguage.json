@@ -194,8 +194,16 @@
       "match": "\\b(?:true|false|null)\\b"
     },
     "keywords": {
-      "name": "keyword.control.lumina",
-      "match": "\\b(?:import|fn|class|new|this|extends|super|public|private|const|del|if|else|while|for|switch|case|default|break|continue|return)\\b"
+      "patterns": [
+        {
+          "name": "keyword.operator.new.lumina",
+          "match": "\\bnew\\b"
+        },
+        {
+          "name": "keyword.control.lumina",
+          "match": "\\b(?:import|fn|class|this|extends|super|public|private|const|del|if|else|while|for|switch|case|default|break|continue|return)\\b"
+        }
+      ]
     },
     "modules": {
       "patterns": [

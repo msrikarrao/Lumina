@@ -2,7 +2,7 @@
   "name": "lumina-language",
   "displayName": "Lumina Language",
   "description": "Syntax highlighting and editor support for Lumina source files.",
-  "version": "0.1.2",
+  "version": "0.1.5",
   "publisher": "lumina-language",
   "repository": {
     "type": "git",
@@ -34,6 +34,13 @@
         "language": "lumina",
         "scopeName": "source.lumina",
         "path": "./syntaxes/lumina.tmLanguage.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "Lumina Theme",
+        "uiTheme": "vs-dark",
+        "path": "./themes/lumina-theme.json"
       }
     ]
   }

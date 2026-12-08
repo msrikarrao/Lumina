@@ -1,0 +1,56 @@
+import math;
+import String;
+import io;
+class SeriesBuffer {
+    private string label;
+    public int current;
+
+    public SeriesBuffer(string label, int seed) {
+        this.label = label;
+        this.current = math.max(seed, 0);
+    }
+
+    public fn applyOp(int code, int delta) -> void {
+        const int mag = math.abs(delta);
+        switch (code) {
+            case 1:
+                current = math.min(current + mag, 500);
+                break;
+            case 2:
+                current = math.max(current - mag, 0);
+                break;
+            default:
+                current = current + 1;
+                break;
+        }
+    }
+
+    public fn describe() -> string {
+        const string state = current >= 50 ? "READY" : "LOW";
+        const string s1 = String.concat(label, ":");
+        const string s2 = String.concat(s1, state);
+        const string s3 = String.concat(s2, "=");
+        return String.concat(s3, String.toString(current));
+    }
+}
+
+fn main() -> void {
+    int[] values = new int[3];
+    values[0] = 25;
+    values[1] = 40;
+    values[2] = 15;
+
+    const bool boost = values[0] + values[1] > 50 ? true : false;
+    SeriesBuffer buf = new SeriesBuffer("lumina_v01", boost ? values[1] : values[2]);
+    buf.applyOp(1, -20);
+    buf.applyOp(2, 5);
+
+    const string summary = buf.describe();
+    println(summary);
+
+    io.writeFile("lumina_v01_check.txt", summary);
+    const string loaded = io.readFile("lumina_v01_check.txt");
+    println(String.concat("Chars: ", String.toString(String.len(loaded))));
+
+    del buf;
+}

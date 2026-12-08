@@ -18,6 +18,12 @@
         "settings": {
           "foreground": "#E5C07B"
         }
+      },
+      {
+        "scope": "keyword.operator.new.lumina",
+        "settings": {
+          "foreground": "#C586C0"
+        }
       }
     ]
   }

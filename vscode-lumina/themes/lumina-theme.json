@@ -1,0 +1,11 @@
+{
+  "name": "Lumina Theme",
+  "tokenColors": [
+    {
+      "scope": "keyword.operator.new.lumina",
+      "settings": {
+        "foreground": "#C586C0"
+      }
+    }
+  ]
+}
