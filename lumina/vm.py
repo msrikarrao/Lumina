@@ -77,6 +77,7 @@ class VirtualMachine:
             ("string", "concat"): self._string_concat,
             ("string", "toInt"): self._string_to_int,
             ("string", "toFloat"): self._string_to_float,
+            ("string", "toChars"): self._string_to_chars,
             ("string", "toString"): self._string_to_string,
             ("array", "len"): self._array_len,
         }
@@ -768,6 +769,14 @@ class VirtualMachine:
                 frame, instruction, f"string.toFloat cannot convert {value!r}"
             )
 
+    def _string_to_chars(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        values = self._expect_native_string_arguments(
+            arguments, 1, "string.toChars", frame, instruction
+        )
+        return _ArrayObject(list(values[0]))
+
     def _string_to_string(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
@@ -923,7 +932,10 @@ class VirtualMachine:
             return "true" if value else "false"
         if isinstance(value, _ArrayObject):
             return "[" + ", ".join(
-                self._display_value(item) for item in value.values
+                f"'{item}'"
+                if isinstance(item, str) and len(item) == 1
+                else self._display_value(item)
+                for item in value.values
             ) + "]"
         if isinstance(value, _Object):
             fields = ", ".join(
@@ -1020,6 +1032,16 @@ class VirtualMachine:
         array: object,
         index: object,
     ) -> object:
+        if isinstance(array, str):
+            if type(index) is not int:
+                self._raise_runtime_error(frame, instruction, "string index must be an int")
+            if index < 0 or index >= len(array):
+                self._raise_runtime_error(
+                    frame,
+                    instruction,
+                    f"string index {index} out of bounds for length {len(array)}",
+                )
+            return array[index]
         if not isinstance(array, _ArrayObject):
             message = (
                 "cannot index null"
@@ -1045,6 +1067,10 @@ class VirtualMachine:
         index: object,
         value: object,
     ) -> None:
+        if isinstance(array, str):
+            self._raise_runtime_error(
+                frame, instruction, "cannot modify characters in a string"
+            )
         if not isinstance(array, _ArrayObject):
             message = (
                 "cannot index null"

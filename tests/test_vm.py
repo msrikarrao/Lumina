@@ -27,6 +27,22 @@ def execute(source: str, user_input: str = "") -> tuple[str, object]:
 
 
 class VirtualMachineTests(unittest.TestCase):
+    def test_direct_string_character_indexing(self) -> None:
+        output, _ = execute(
+            """
+            import string;
+            fn main() -> void {
+                string text = "Lumina";
+                char first = text[0];
+                println(first, text[1], text[5]);
+                for (int i = 0; i < string.len(text); i++) {
+                    print(text[i]);
+                }
+            }
+            """
+        )
+        self.assertEqual(output, "L u a\nLumina")
+
     def test_runs_recursive_factorial_and_fibonacci_samples(self) -> None:
         for filename, expected in (("factorial.lum", "120\n"), ("fibonacci.lum", "21\n")):
             source = (ROOT / "examples" / filename).read_text(encoding="utf-8")

@@ -125,6 +125,7 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
         "concat": (NativeSignature(("string", "string"), "string"),),
         "toInt": (NativeSignature(("string",), "int"),),
         "toFloat": (NativeSignature(("string",), "float"),),
+        "toChars": (NativeSignature(("string",), "char[]"),),
         "toString": (
             NativeSignature(("int",), "string"),
             NativeSignature(("float",), "string"),
@@ -1020,13 +1021,15 @@ class SemanticAnalyzer:
             return f"{element_type}[]"
 
         if isinstance(expression, IndexExpr):
-            array_type = self._expression_type(expression.array)
+            target_type = self._expression_type(expression.array)
             index_type = self._expression_type(expression.index)
-            if not array_type.endswith("[]"):
-                self._type_mismatch("array", array_type, "index target", expression.array)
+            if target_type != "string" and not target_type.endswith("[]"):
+                self._type_mismatch(
+                    "array or string", target_type, "index target", expression.array
+                )
             if index_type != "int":
                 self._type_mismatch("int", index_type, "array index", expression.index)
-            return array_type[:-2]
+            return "char" if target_type == "string" else target_type[:-2]
 
         if isinstance(expression, MemberExpr):
             if (
@@ -1216,6 +1219,13 @@ class SemanticAnalyzer:
                 return field_type
             if isinstance(expression.target, IndexExpr):
                 target = expression.target
+                target_type = self._expression_type(target.array)
+                if target_type == "string":
+                    self._fail(
+                        "SEM003",
+                        "cannot modify characters in a string",
+                        target.array,
+                    )
                 root_name = self._root_variable_name(target.array)
                 symbol = (
                     self._find_variable(root_name)
@@ -1287,6 +1297,13 @@ class SemanticAnalyzer:
 
         if isinstance(expression, CompoundAssignExpr):
             if isinstance(expression.target, IndexExpr):
+                target_type = self._expression_type(expression.target.array)
+                if target_type == "string":
+                    self._fail(
+                        "SEM003",
+                        "cannot modify characters in a string",
+                        expression.target.array,
+                    )
                 root_name = self._root_variable_name(expression.target.array)
                 symbol = (
                     self._find_variable(root_name)

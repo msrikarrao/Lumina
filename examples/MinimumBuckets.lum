@@ -1,0 +1,6 @@
+import string;
+fn main() -> void{
+    string s = "Hello";
+    char first = s[0];
+    println(first, s[1]);
+}

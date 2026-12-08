@@ -23,6 +23,9 @@ error. A `const` array binding cannot be reassigned or mutated through that
 binding. Arrays share their backing storage when assigned, passed to a function,
 or returned.
 
+Strings also support read-only character indexing with `text[index]`, which
+returns a `char`. String character values cannot be assigned or mutated.
+
 Query an array's length with `array.len(values)`; this helper needs no import.
 Use `i++` and `i--` to increment or decrement an `int` or `float` variable by
 one, and `value += amount`, `value -= amount`, `value *= amount`,

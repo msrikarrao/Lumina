@@ -12,6 +12,22 @@ EXAMPLES = ROOT / "examples" / "semantic"
 
 
 class SemanticTests(unittest.TestCase):
+    def test_string_character_indexing_is_readable_char(self) -> None:
+        analyze(
+            parse(
+                'fn main() -> void { string text = "Lumina"; char c = text[1]; println(c); }'
+            )
+        )
+
+    def test_string_character_mutation_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            SemanticError, "cannot modify characters in a string"
+        ):
+            analyze(
+                parse(
+                    'fn main() -> void { string text = "Lumina"; text[0] = \'X\'; }'
+                )
+            )
     def test_existing_and_phase_two_valid_programs_type_check(self) -> None:
         paths = [
             ROOT / "examples" / filename
