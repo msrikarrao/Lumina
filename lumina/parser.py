@@ -57,6 +57,14 @@ class ParseError(Exception):
         super().__init__(f"{token.line}:{token.column}: {message} at {where}")
 
 
+class ParseErrors(ParseError):
+    def __init__(self, errors: list[ParseError]) -> None:
+        self.errors = errors
+        first = errors[0]
+        super().__init__(first.message, first.token)
+        self.args = ("\n".join(str(e) for e in errors),)
+
+
 class TokenStream:
     def __init__(self, tokens: list[Token]) -> None:
         self.tokens = tokens
@@ -94,34 +102,41 @@ class TokenStream:
 class Parser:
     def __init__(self, tokens: list[Token]) -> None:
         self.stream = TokenStream(tokens)
+        self._errors: list[ParseError] = []
 
     def parse(self) -> Program:
         declarations: list[TopLevel] = []
         seen_declaration = False
         while not self.stream.is_at_end():
-            if self.stream.match(TokenType.IMPORT):
-                if seen_declaration:
-                    raise ParseError(
-                        "imports must appear before declarations",
-                        self.stream.previous(),
-                    )
-                declarations.append(self._import_declaration())
-            elif self.stream.match(TokenType.CLASS):
-                seen_declaration = True
-                declarations.append(self._class_declaration())
-            elif self.stream.match(TokenType.FN):
-                seen_declaration = True
-                declarations.append(self._function_declaration())
-            elif self.stream.check(TokenType.DEL):
-                seen_declaration = True
-                declarations.append(self._statement())
-            else:
-                seen_declaration = True
-                declaration = self._var_declaration()
-                if isinstance(declaration, VarDeclGroup):
-                    declarations.extend(declaration.declarations)
+            try:
+                if self.stream.match(TokenType.IMPORT):
+                    if seen_declaration:
+                        raise ParseError(
+                            "imports must appear before declarations",
+                            self.stream.previous(),
+                        )
+                    declarations.append(self._import_declaration())
+                elif self.stream.match(TokenType.CLASS):
+                    seen_declaration = True
+                    declarations.append(self._class_declaration())
+                elif self.stream.match(TokenType.FN):
+                    seen_declaration = True
+                    declarations.append(self._function_declaration())
+                elif self.stream.check(TokenType.DEL):
+                    seen_declaration = True
+                    declarations.append(self._statement())
                 else:
-                    declarations.append(declaration)
+                    seen_declaration = True
+                    declaration = self._var_declaration()
+                    if isinstance(declaration, VarDeclGroup):
+                        declarations.extend(declaration.declarations)
+                    else:
+                        declarations.append(declaration)
+            except ParseError as error:
+                self._errors.append(error)
+                self._synchronize()
+        if self._errors:
+            raise ParseErrors(self._errors)
         if declarations:
             return Program(
                 declarations,
@@ -129,6 +144,27 @@ class Parser:
                 column=declarations[0].column,
             )
         return Program(declarations, line=1, column=1)
+
+    def _synchronize(self) -> None:
+        """Skip tokens until a likely statement or declaration boundary."""
+        while not self.stream.is_at_end():
+            if self.stream.previous().type is TokenType.SEMICOLON:
+                return
+            if self.stream.previous().type is TokenType.RIGHT_BRACE:
+                return
+            if self.stream.check(
+                TokenType.FN,
+                TokenType.CLASS,
+                TokenType.IMPORT,
+                TokenType.IF,
+                TokenType.WHILE,
+                TokenType.FOR,
+                TokenType.SWITCH,
+                TokenType.RETURN,
+                TokenType.DEL,
+            ):
+                return
+            self.stream.advance()
 
     def _import_declaration(self) -> ImportDecl:
         start = self.stream.previous()

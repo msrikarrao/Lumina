@@ -1,0 +1,5 @@
+fn main() -> void {
+    int x = "hello";
+    float y = true;
+    undeclared();
+}

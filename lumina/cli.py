@@ -19,9 +19,9 @@ if __package__ in {None, ""}:
 from lumina.ansi import init as _ansi_init, styled
 from lumina.ast import format_ast
 from lumina.bytecode import compile_program, format_bytecode
-from lumina.lexer import LexError, Lexer, format_tokens
-from lumina.parser import ParseError, Parser
-from lumina.semantic import SemanticError
+from lumina.lexer import LexError, LexErrors, Lexer, format_tokens
+from lumina.parser import ParseError, ParseErrors, Parser
+from lumina.semantic import SemanticError, SemanticErrors
 from lumina.vm import LuminaRuntimeError, VirtualMachine
 
 
@@ -77,6 +77,18 @@ def main(argv: list[str] | None = None) -> int:
             print(format_ast(program))
             return 0
         bytecode = compile_program(program)
+    except LexErrors as error:
+        for e in error.errors:
+            print(_error(f"lumina: {e}"), file=sys.stderr)
+        return 1
+    except ParseErrors as error:
+        for e in error.errors:
+            print(_error(f"lumina: {e}"), file=sys.stderr)
+        return 1
+    except SemanticErrors as error:
+        for e in error.errors:
+            print(_error(f"lumina: {e}"), file=sys.stderr)
+        return 1
     except (LexError, ParseError, SemanticError) as error:
         print(_error(f"lumina: {error}"), file=sys.stderr)
         return 1

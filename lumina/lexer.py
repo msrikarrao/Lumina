@@ -148,6 +148,14 @@ class LexError(Exception):
         super().__init__(f"{line}:{column}: {message}")
 
 
+class LexErrors(LexError):
+    def __init__(self, errors: list[LexError]) -> None:
+        self.errors = errors
+        first = errors[0]
+        super().__init__(first.message, first.line, first.column)
+        self.args = ("\n".join(str(e) for e in errors),)
+
+
 class Lexer:
     def __init__(self, source: str) -> None:
         self.source = source
@@ -160,14 +168,20 @@ class Lexer:
         self.start_column = 1
 
     def scan_tokens(self) -> list[Token]:
+        errors: list[LexError] = []
         while not self._is_at_end():
             self.start = self.current
             self.start_line = self.line
             self.start_column = self.column
-            self._scan_token()
+            try:
+                self._scan_token()
+            except LexError as error:
+                errors.append(error)
         self.tokens.append(
             Token(TokenType.EOF, "", None, self.line, self.column)
         )
+        if errors:
+            raise LexErrors(errors)
         return self.tokens
 
     def _scan_token(self) -> None:

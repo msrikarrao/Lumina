@@ -159,6 +159,14 @@ class SemanticError(Exception):
         super().__init__(f"{location}{code}: {message}")
 
 
+class SemanticErrors(SemanticError):
+    def __init__(self, errors: list[SemanticError]) -> None:
+        self.errors = errors
+        first = errors[0]
+        super().__init__(first.code, first.message, first.line, first.column)
+        self.args = ("\n".join(str(e) for e in errors),)
+
+
 class SemanticAnalyzer:
     def __init__(self) -> None:
         self.scopes: list[dict[str, VariableSymbol]] = []
@@ -193,28 +201,45 @@ class SemanticAnalyzer:
         self.next_symbol_id = 0
         self.current_class = None
         self.in_constructor = False
-        self._declare_classes(program.declarations)
-        self._declare_top_level(program.declarations)
+        errors: list[SemanticError] = []
+        try:
+            self._declare_classes(program.declarations)
+        except SemanticError as error:
+            errors.append(error)
+        try:
+            self._declare_top_level(program.declarations)
+        except SemanticError as error:
+            errors.append(error)
 
         for declaration in program.declarations:
-            if isinstance(declaration, VarDecl):
-                self._check_variable(declaration, already_declared=True)
-            elif isinstance(declaration, DeleteStmt):
-                self._check_statement(declaration)
-            elif not isinstance(declaration, (FunctionDecl, ImportDecl, ClassDecl)):
-                self._fail(
-                    "SEM008",
-                    "only functions and variables are allowed at top level",
-                    declaration,
-                )
+            try:
+                if isinstance(declaration, VarDecl):
+                    self._check_variable(declaration, already_declared=True)
+                elif isinstance(declaration, DeleteStmt):
+                    self._check_statement(declaration)
+                elif not isinstance(declaration, (FunctionDecl, ImportDecl, ClassDecl)):
+                    self._fail(
+                        "SEM008",
+                        "only functions and variables are allowed at top level",
+                        declaration,
+                    )
+            except SemanticError as error:
+                errors.append(error)
 
         self.global_initialized = set(self.initialized)
         self.global_deleted = set(self.deleted)
         for declaration in program.declarations:
-            if isinstance(declaration, FunctionDecl):
-                self._check_function(declaration)
-            elif isinstance(declaration, ClassDecl):
-                self._check_class_bodies(declaration)
+            try:
+                if isinstance(declaration, FunctionDecl):
+                    self._check_function(declaration)
+                elif isinstance(declaration, ClassDecl):
+                    self._check_class_bodies(declaration)
+            except SemanticErrors as multi:
+                errors.extend(multi.errors)
+            except SemanticError as error:
+                errors.append(error)
+        if errors:
+            raise SemanticErrors(errors)
         return program
 
     def _declare_classes(self, declarations: list[TopLevel]) -> None:
@@ -584,6 +609,7 @@ class SemanticAnalyzer:
         self.initialized = set(self.global_initialized)
         self.deleted = set(self.global_deleted)
         self.scopes.append({})
+        errors: list[SemanticError] = []
         try:
             if self.current_class is not None:
                 this_symbol = self._new_symbol(self.current_class, is_const=False)
@@ -597,19 +623,30 @@ class SemanticAnalyzer:
                     parameter,
                 )
                 self.initialized.add(self.scopes[-1][parameter.name].symbol_id)
-            always_returns = self._check_statements(body.statements)
-            if return_type != "void" and not always_returns:
-                self._fail(
+            always_returns = False
+            for statement in body.statements:
+                try:
+                    statement_returns = self._check_statement(statement)
+                    always_returns = always_returns or statement_returns
+                except SemanticError as error:
+                    errors.append(error)
+            if not errors and return_type != "void" and not always_returns:
+                errors.append(SemanticError(
                     "SEM006",
                     f"function {name!r} may finish without returning {return_type}",
-                    declaration_node,
-                )
+                    declaration_node.line if declaration_node is not None else None,
+                    declaration_node.column if declaration_node is not None else None,
+                ))
         finally:
             self.scopes.pop()
             self.current_return_type = None
             self.initialized = set(self.global_initialized)
             self.deleted = set(self.global_deleted)
             self.in_constructor = False
+        if errors:
+            if len(errors) == 1:
+                raise errors[0]
+            raise SemanticErrors(errors)
 
     def _check_variable(
         self, declaration: VarDecl, already_declared: bool = False
@@ -1631,6 +1668,46 @@ class SemanticAnalyzer:
                     "array", argument_type, "arguments to array.len", argument
                 )
             return "int"
+        if module_name == "array" and member.name == "get":
+            if len(arguments) != 2:
+                self._fail(
+                    "SEM004",
+                    f"array.get expects 2 argument(s), got {len(arguments)}",
+                    call,
+                )
+            array_type = self._expression_type(arguments[0])
+            if not array_type.endswith("[]"):
+                self._type_mismatch("array", array_type, "argument 1 to array.get", arguments[0])
+            index_type = self._expression_type(arguments[1])
+            if index_type != "int":
+                self._type_mismatch("int", index_type, "argument 2 to array.get", arguments[1])
+            return array_type[:-2]
+        if module_name == "array" and member.name == "set":
+            if len(arguments) != 3:
+                self._fail(
+                    "SEM004",
+                    f"array.set expects 3 argument(s), got {len(arguments)}",
+                    call,
+                )
+            array_expr = arguments[0]
+            root_name = self._root_variable_name(array_expr)
+            symbol = self._find_variable(root_name) if root_name is not None else None
+            if symbol is not None and symbol.is_const:
+                self._fail(
+                    "SEM003",
+                    f"cannot modify elements of const array {root_name!r}",
+                    array_expr,
+                )
+            array_type = self._expression_type(array_expr)
+            if not array_type.endswith("[]"):
+                self._type_mismatch("array", array_type, "argument 1 to array.set", array_expr)
+            index_type = self._expression_type(arguments[1])
+            if index_type != "int":
+                self._type_mismatch("int", index_type, "argument 2 to array.set", arguments[1])
+            element_type = array_type[:-2]
+            value_type = self._expression_type(arguments[2], expected_type=element_type)
+            self._require_assignable(element_type, value_type, "argument 3 to array.set", arguments[2])
+            return "void"
         overloads = module.get(member.name)
         if overloads is None:
             self._fail(

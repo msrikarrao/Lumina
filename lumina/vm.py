@@ -85,6 +85,8 @@ class VirtualMachine:
             ("String", "toChars"): self._string_to_chars,
             ("String", "toString"): self._string_to_string,
             ("array", "len"): self._array_len,
+            ("array", "get"): self._array_get_native,
+            ("array", "set"): self._array_set_native,
         }
 
     def run(self, program: BytecodeProgram) -> object:
@@ -815,6 +817,19 @@ class VirtualMachine:
         if not isinstance(array, _ArrayObject):
             self._raise_runtime_error(frame, instruction, "array.len expects an array")
         return self._checked_int(frame, instruction, len(array.values))
+
+    def _array_get_native(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        return self._array_get(frame, instruction, arguments[0], arguments[1])
+
+    def _array_set_native(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        self._array_set(frame, instruction, arguments[0], arguments[1], arguments[2])
+        return None
 
     def _expect_native_count(
         self,
