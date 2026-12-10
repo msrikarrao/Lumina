@@ -2,8 +2,12 @@
   "name": "lumina-language",
   "displayName": "Lumina Language",
   "description": "Syntax highlighting and editor support for Lumina source files.",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "publisher": "lumina-language",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:lumina"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/msrikarrao/lumina.git",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NoReturn
 
 from lumina.ast import (
@@ -10,6 +11,7 @@ from lumina.ast import (
     BlockStmt,
     BreakStmt,
     CallExpr,
+    CastExpr,
     ClassDecl,
     ClassField,
     CompoundAssignExpr,
@@ -412,6 +414,11 @@ class SemanticAnalyzer:
                 )
 
     def _check_class_bodies(self, declaration: ClassDecl) -> None:
+        if (
+            declaration.superclass is not None
+            and declaration.superclass not in self.classes
+        ):
+            return
         self.current_class = declaration.name
         for member in declaration.methods:
             self._check_callable(
@@ -985,6 +992,14 @@ class SemanticAnalyzer:
                 expression,
             )
             return expression.class_name
+
+        if isinstance(expression, CastExpr):
+            target_type = self._checked_type(
+                expression.target_type, allow_void=False
+            )
+            source_type = self._expression_type(expression.operand)
+            self._validate_cast(source_type, target_type, expression)
+            return target_type
 
         if isinstance(expression, NewArrayExpr):
             if not self._is_valid_array_value_type(expression.element_type):
@@ -1571,6 +1586,17 @@ class SemanticAnalyzer:
         if not isinstance(call.callee, NameExpr):
             self._fail("SEM004", "only named functions can be called", call)
         name = call.callee.name
+        if name in self.classes and self._find_variable(name) is None:
+            if len(call.arguments) != 1:
+                self._fail(
+                    "SEM004",
+                    f"class cast {name!r} expects 1 argument(s), "
+                    f"got {len(call.arguments)}",
+                    call,
+                )
+            source_type = self._expression_type(call.arguments[0])
+            self._validate_cast(source_type, name, call)
+            return name
         if name in {"print", "println"}:
             for argument in call.arguments:
                 argument_type = self._expression_type(argument)
@@ -1870,6 +1896,34 @@ class SemanticAnalyzer:
             current = self.classes[current].superclass
         return False
 
+    def _validate_cast(self, source: str, target: str, node: Node) -> None:
+        if source == target:
+            return
+        primitive_types = _VALUE_TYPES
+        if source in primitive_types and target in primitive_types:
+            if (source, target) in {("bool", "char"), ("char", "bool")}:
+                self._fail(
+                    "SEM001",
+                    f"cannot cast {source!r} to {target!r}",
+                    node,
+                )
+            return
+        if source == "null" and (
+            target == "string" or target in self.classes
+        ):
+            return
+        if (
+            source in self.classes
+            and target in self.classes
+            and (self._is_subclass(source, target) or self._is_subclass(target, source))
+        ):
+            return
+        self._fail(
+            "SEM001",
+            f"cannot cast {source!r} to {target!r}",
+            node,
+        )
+
     def _common_ternary_type(self, left: str, right: str, node: Node) -> str:
         if left == right:
             return left
@@ -2018,6 +2072,9 @@ class SemanticAnalyzer:
         return symbol
 
     def _integer_constant(self, expression: Expr) -> int | None:
+        if isinstance(expression, CastExpr):
+            value = self._constant_value(expression)
+            return value if type(value) is int else None
         if isinstance(expression, LiteralExpr):
             if expression.type_name == "int" and isinstance(expression.value, int):
                 return expression.value
@@ -2044,6 +2101,56 @@ class SemanticAnalyzer:
     def _constant_value(self, expression: Expr) -> object:
         if isinstance(expression, LiteralExpr):
             return expression.value
+        if isinstance(expression, CastExpr):
+            value = self._constant_value(expression.operand)
+            if value is _NOT_CONSTANT:
+                return _NOT_CONSTANT
+            target = expression.target_type.name
+            source = (
+                expression.operand.type_name
+                if isinstance(expression.operand, LiteralExpr)
+                else (
+                    self._find_variable(expression.operand.name).type_name
+                    if isinstance(expression.operand, NameExpr)
+                    and self._find_variable(expression.operand.name) is not None
+                    else None
+                )
+            )
+            try:
+                if target == "string" and type(value) in {int, float, bool, str}:
+                    return str(value).lower() if type(value) is bool else str(value)
+                if target == "int":
+                    if source == "char" and isinstance(value, str):
+                        try:
+                            return int(value, 10)
+                        except ValueError:
+                            return ord(value)
+                    if type(value) in {int, float, bool}:
+                        return int(value)
+                    if isinstance(value, str):
+                        return int(value, 10)
+                if target == "float":
+                    if type(value) in {int, float, bool}:
+                        return float(value)
+                    if isinstance(value, str):
+                        return float(value)
+                if target == "bool":
+                    if type(value) is bool:
+                        return value
+                    if type(value) in {int, float}:
+                        return value != 0
+                    if isinstance(value, str) and value.lower() in {"true", "false"}:
+                        return value.lower() == "true"
+                if target == "char":
+                    if isinstance(value, str) and len(value) == 1:
+                        return value
+                    if type(value) in {int, float}:
+                        codepoint = int(value)
+                        if 0 <= codepoint <= 0x10FFFF and not 0xD800 <= codepoint <= 0xDFFF:
+                            return chr(codepoint)
+            except (ValueError, OverflowError):
+                return _NOT_CONSTANT
+            return _NOT_CONSTANT
         if isinstance(expression, NameExpr):
             symbol = self._find_variable(expression.name)
             if symbol is not None and symbol.is_const:
@@ -2145,5 +2252,11 @@ class SemanticAnalyzer:
         )
 
 
-def analyze(program: Program) -> Program:
+def analyze(
+    program: Program, source_path: Path | None = None
+) -> Program:
+    if source_path is not None:
+        from lumina.modules import load_imports
+
+        program = load_imports(program, source_path)
     return SemanticAnalyzer().analyze(program)

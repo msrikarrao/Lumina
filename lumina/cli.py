@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
             print(_header(f"=== ast: {args.file} ==="))
             print(format_ast(program))
             return 0
-        bytecode = compile_program(program)
+        bytecode = compile_program(program, args.file)
     except LexErrors as error:
         for e in error.errors:
             print(_error(f"lumina: {e}"), file=sys.stderr)

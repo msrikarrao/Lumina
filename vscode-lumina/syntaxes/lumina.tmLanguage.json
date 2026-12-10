@@ -32,6 +32,9 @@
       "include": "#function-calls"
     },
     {
+      "include": "#const-variables"
+    },
+    {
       "include": "#variables"
     },
     {
@@ -220,6 +223,10 @@
     "function-calls": {
       "name": "entity.name.function.call.lumina",
       "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+    },
+    "const-variables": {
+      "name": "variable.other.constant.lumina",
+      "match": "\\b[A-Z][A-Z0-9_]+\\b"
     },
     "variables": {
       "name": "variable.other.readwrite.lumina",

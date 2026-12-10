@@ -32,6 +32,7 @@ class FunctionDecl(Node):
 @dataclass(frozen=True)
 class ImportDecl(Node):
     module_name: str
+    module_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +208,12 @@ class UnaryExpr(Node):
 
 
 @dataclass(frozen=True)
+class CastExpr(Node):
+    target_type: TypeRef
+    operand: Expr
+
+
+@dataclass(frozen=True)
 class BinaryExpr(Node):
     left: Expr
     operator: str
@@ -252,6 +259,7 @@ Expr: TypeAlias = (
     | IncrementExpr
     | DecrementExpr
     | UnaryExpr
+    | CastExpr
     | BinaryExpr
     | TernaryExpr
     | AssignExpr

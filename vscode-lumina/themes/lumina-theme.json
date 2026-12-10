@@ -1,6 +1,22 @@
 {
   "name": "Lumina Theme",
+  "semanticHighlighting": true,
+  "semanticTokenColors": {
+    "variable.readonly": "#4FC1FF"
+  },
   "tokenColors": [
+    {
+      "scope": "variable.other.constant.lumina",
+      "settings": {
+        "foreground": "#4FC1FF"
+      }
+    },
+    {
+      "scope": "variable.other.readwrite.lumina",
+      "settings": {
+        "foreground": "#D4D4D4"
+      }
+    },
     {
       "scope": "keyword.operator.new.lumina",
       "settings": {

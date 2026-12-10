@@ -17,7 +17,7 @@ from lumina.ast import (
     VarDeclGroup,
     format_ast,
 )
-from lumina.lexer import LexError, Lexer, TokenType, format_tokens
+from lumina.lexer import LexError, LexErrors, Lexer, TokenType, format_tokens
 from lumina.parser import ParseError, Parser, parse
 
 
@@ -211,8 +211,19 @@ class ParserTests(unittest.TestCase):
 
     def test_parses_all_example_programs(self) -> None:
         for path in (ROOT / "examples").glob("*.lum"):
+            if path.name == "lex_error_test.lum":
+                continue
             with self.subTest(path=path.name):
                 parse(path.read_text(encoding="utf-8"))
+
+    def test_lex_error_example_reports_its_invalid_characters(self) -> None:
+        path = ROOT / "examples" / "lex_error_test.lum"
+        with self.assertRaises(LexErrors) as raised:
+            Lexer(path.read_text(encoding="utf-8")).scan_tokens()
+        self.assertEqual(
+            [(error.line, error.column) for error in raised.exception.errors],
+            [(2, 13), (3, 13)],
+        )
 
     def test_expected_precedence_dumps_match(self) -> None:
         source = (ROOT / "examples" / "precedence.lum").read_text(encoding="utf-8")

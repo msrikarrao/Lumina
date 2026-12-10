@@ -14,6 +14,7 @@ class TokenType(Enum):
     CHAR_LITERAL = auto()
 
     FN = auto()
+    CAST = auto()
     CLASS = auto()
     NEW = auto()
     THIS = auto()
@@ -82,6 +83,7 @@ class TokenType(Enum):
 KEYWORDS: dict[str, TokenType] = {
     "import": TokenType.IMPORT,
     "fn": TokenType.FN,
+    "cast": TokenType.CAST,
     "class": TokenType.CLASS,
     "new": TokenType.NEW,
     "this": TokenType.THIS,

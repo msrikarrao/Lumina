@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import tempfile
 import unittest
 from pathlib import Path
 
 from lumina.bytecode import compile_program
+from lumina.cli import main
 from lumina.parser import parse
 from lumina.semantic import SemanticError
 from lumina.vm import LuminaRuntimeError, VirtualMachine
@@ -22,6 +24,112 @@ def execute(source: str) -> str:
 
 
 class ModuleTests(unittest.TestCase):
+    def test_relative_file_imports_link_namespaced_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module_dir = root / "pkg"
+            module_dir.mkdir()
+            (module_dir / "shared.lum").write_text(
+                "const int VALUE = 6; "
+                "fn twice(int value) -> int { return value * 2; } "
+                "fn internal() -> int { { int twice = 0; } return twice(VALUE); } "
+                "fn announce() -> void { print(\"module:\"); } "
+                "class Base {} class Derived extends Base {}",
+                encoding="utf-8",
+            )
+            (module_dir / "util.lum").write_text(
+                "import shared; "
+                "fn answer() -> int { return shared.twice(shared.VALUE); }",
+                encoding="utf-8",
+            )
+            source_path = root / "main.lum"
+            source_path.write_text(
+                "import \"pkg/shared.lum\"; import \"pkg/util.lum\"; "
+                "const int VALUE = 99; "
+                "fn twice(int value) -> int { return value; } "
+                "fn main() -> void { "
+                "shared.Base base = shared.Derived(new shared.Derived()); "
+                "shared.Derived derived = cast<shared.Derived>(base); "
+                "shared.Derived[] items = new shared.Derived[1]; "
+                "items[0] = derived; "
+                "shared.announce(); "
+                "println(util.answer(), shared.internal(), VALUE, "
+                "derived == null, items[0] == null); }",
+                encoding="utf-8",
+            )
+            program = compile_program(
+                parse(source_path.read_text(encoding="utf-8")), source_path
+            )
+            output = io.StringIO()
+            VirtualMachine(stdout=output).run(program)
+            self.assertEqual(output.getvalue(), "module:12 12 99 false false\n")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main([str(source_path)]), 0)
+            self.assertEqual(output.getvalue(), "module:12 12 99 false false\n")
+
+    def test_circular_file_imports_report_the_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "first.lum").write_text(
+                "import second;", encoding="utf-8"
+            )
+            (root / "second.lum").write_text(
+                "import first;", encoding="utf-8"
+            )
+            source_path = root / "main.lum"
+            source_path.write_text(
+                "import first; fn main() -> void {}", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(SemanticError, "circular import detected"):
+                compile_program(
+                    parse(source_path.read_text(encoding="utf-8")), source_path
+                )
+
+    def test_explicit_casts_work_in_constants_switches_and_arrays(self) -> None:
+        source = """
+        fn main() -> void {
+            int selected = int("2");
+            const char letter = char(65);
+            const int fixed = int("3");
+            int[] values = [int(1.9), int(letter)];
+            switch (selected) {
+                case int("2"):
+                    print(string(letter));
+                    break;
+                default:
+                    print("wrong");
+            }
+            del selected;
+            int selected = int(5.8);
+            println(values, selected, fixed);
+        }
+        """
+        self.assertEqual(execute(source), "A[1, 65] 5 3\n")
+
+    def test_explicit_cast_runtime_range_and_null_errors(self) -> None:
+        cases = (
+            (
+                'fn main() -> void { println(int("9223372036854775808")); }',
+                "signed 64-bit integer overflow",
+            ),
+            (
+                "class Base {} fn main() -> void { "
+                "Base value = null; println(Base(value)); }",
+                "cannot cast null to 'Base'",
+            ),
+            (
+                "class Base {} class Child extends Base {} "
+                "fn main() -> void { Base value = new Base(); "
+                "println(Child(value)); }",
+                "cannot cast 'Base' to 'Child'",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(LuminaRuntimeError, expected):
+                    execute(source)
+
     def test_math_and_string_module_samples(self) -> None:
         for module_name, sample_name in (("math", "math"), ("String", "string")):
             source_path = MODULE_EXAMPLES / f"{sample_name}.lum"

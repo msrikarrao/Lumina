@@ -45,6 +45,12 @@ nearest common superclass, and `null` is compatible with strings and class
 references. The operator is lower precedence than `||`, right-associative, and
 evaluates only the selected branch.
 
+Explicit primitive casts use the target type as a call, for example
+`int(value)` or `string(code)`. Use `cast<Derived>(base)` for class casts.
+Primitive casts are checked for compatible types, integer/character range
+errors are reported at runtime, and class casts are allowed only between
+related classes. A class cast of `null` is a runtime error.
+
 ## Classes
 
 Classes support public/private fields and methods, constructors named after the
@@ -116,8 +122,8 @@ lumina examples\factorial.lum
 
 The `vscode-lumina` folder contains a local VS Code language extension for
 `.lum` files, including syntax highlighting, colored variable names with
-distinctly colored const variables, green module names in import statements,
-and comment/bracket support.
+distinctly colored const variables when the Lumina Theme is selected, green
+module names in import statements, and comment/bracket support.
 Package and install it from the project directory:
 
 ```powershell
@@ -133,6 +139,11 @@ colors.
 The CLI also supports `--tokens`, `--ast`, and `--bytecode` for inspecting a
 `.lum` file. Built-in `math`, `io`, and `String` modules require top-level
 imports, such as `import math;`. Array operations and `array.len` do not.
+Local modules can be imported with `import helpers;` to load `helpers.lum`
+beside the importing file, or with a relative path such as
+`import "shared/helpers.lum";`. Imported functions, constants, and classes are
+accessed through the module name (for example `helpers.calculate()` or
+`helpers.Limit`); circular imports are rejected.
 
 `print(...)` writes its arguments on the current line without adding a newline.
 Use `println(...)` to append a newline; it also accepts zero arguments to end

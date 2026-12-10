@@ -443,6 +443,13 @@ class VirtualMachine:
                 self._raise_runtime_error(frame, instruction, "unary '!' needs a bool")
             self.stack.append(not value)
             return
+        if op is Op.CAST:
+            target_type = self._string_operand(frame, instruction)
+            value = self._pop(frame, instruction)
+            self.stack.append(
+                self._cast_value(frame, instruction, value, target_type)
+            )
+            return
         if op is Op.INCREMENT:
             value = self._pop(frame, instruction)
             if type(value) is int:
@@ -954,6 +961,107 @@ class VirtualMachine:
         if type(result) is int:
             return self._checked_int(frame, instruction, result)
         return result
+
+    def _cast_value(
+        self,
+        frame: _Frame,
+        instruction: Instruction,
+        value: object,
+        target_type: str,
+    ) -> object:
+        if self.program is not None and target_type in self.program.class_fields:
+            if value is None:
+                self._raise_runtime_error(
+                    frame, instruction, f"cannot cast null to {target_type!r}"
+                )
+            if not isinstance(value, _Object):
+                self._raise_runtime_error(
+                    frame,
+                    instruction,
+                    f"cannot cast non-object value to {target_type!r}",
+                )
+            if not self._is_instance_of(value.class_name, target_type):
+                self._raise_runtime_error(
+                    frame,
+                    instruction,
+                    f"cannot cast {value.class_name!r} to {target_type!r}",
+                )
+            return value
+
+        try:
+            if target_type == "string":
+                return self._display_value(value)
+            if target_type == "int":
+                if type(value) is int:
+                    return self._checked_int(frame, instruction, value)
+                if type(value) is float:
+                    return self._checked_int(frame, instruction, int(value))
+                if type(value) is bool:
+                    return int(value)
+                if isinstance(value, str) and len(value) == 1:
+                    try:
+                        return self._checked_int(frame, instruction, int(value, 10))
+                    except ValueError:
+                        return ord(value)
+                if isinstance(value, str):
+                    return self._checked_int(frame, instruction, int(value, 10))
+            elif target_type == "float":
+                if type(value) in {int, float, bool}:
+                    converted = float(value)
+                elif isinstance(value, str):
+                    converted = float(value)
+                else:
+                    converted = None
+                if converted is not None and mathlib.isfinite(converted):
+                    return converted
+                if converted is not None:
+                    self._raise_runtime_error(
+                        frame, instruction, "float cast range error"
+                    )
+            elif target_type == "bool":
+                if type(value) is bool:
+                    return value
+                if type(value) in {int, float}:
+                    return value != 0
+                if isinstance(value, str):
+                    normalized = value.lower()
+                    if normalized in {"true", "false"}:
+                        return normalized == "true"
+            elif target_type == "char":
+                if isinstance(value, str):
+                    if len(value) == 1:
+                        return value
+                    self._raise_runtime_error(
+                        frame, instruction, "char cast requires exactly one character"
+                    )
+                if type(value) in {int, float}:
+                    codepoint = int(value)
+                    if 0 <= codepoint <= 0x10FFFF and not 0xD800 <= codepoint <= 0xDFFF:
+                        return chr(codepoint)
+                    self._raise_runtime_error(
+                        frame, instruction, "char cast value is out of range"
+                    )
+        except (ValueError, OverflowError):
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"cannot cast {self._display_value(value)!r} to {target_type!r}",
+            )
+        self._raise_runtime_error(
+            frame,
+            instruction,
+            f"cannot cast {self._display_value(value)!r} to {target_type!r}",
+        )
+
+    def _is_instance_of(self, actual_type: str, target_type: str) -> bool:
+        if self.program is None:
+            return False
+        current: str | None = actual_type
+        while current is not None:
+            if current == target_type:
+                return True
+            current = self.program.class_parents.get(current)
+        return False
 
     def _checked_int(
         self, frame: _Frame, instruction: Instruction, value: int

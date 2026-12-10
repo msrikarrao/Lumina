@@ -178,6 +178,29 @@ class SemanticTests(unittest.TestCase):
                 )
             )
 
+    def test_explicit_casts_accept_compatible_types_and_reject_invalid_types(self) -> None:
+        analyze(
+            parse(
+                "class Base {} class Child extends Base {} "
+                "fn main() -> void { int number = int(\"4\"); "
+                "float decimal = float(number); Base base = new Child(); "
+                "Child child = cast<Child>(base); println(decimal, child); }"
+            )
+        )
+        invalid_sources = (
+            "fn main() -> void { int value = int(new Missing()); }",
+            "fn main() -> void { char value = char(true); }",
+            (
+                "class First {} class Second {} "
+                "fn main() -> void { First value = new First(); "
+                "Second other = cast<Second>(value); }"
+            ),
+        )
+        for source in invalid_sources:
+            with self.subTest(source=source):
+                with self.assertRaises(SemanticError):
+                    analyze(parse(source))
+
     def test_del_rejects_later_use_and_allows_same_scope_redeclaration(self) -> None:
         analyze(
             parse(
@@ -270,8 +293,8 @@ class SemanticTests(unittest.TestCase):
     def test_semantic_diagnostics_include_source_locations(self) -> None:
         with self.assertRaises(SemanticError) as raised:
             analyze(parse("fn main() -> void {\n    println(missing);\n}"))
-        self.assertEqual((raised.exception.line, raised.exception.column), (2, 11))
-        self.assertTrue(str(raised.exception).startswith("2:11: SEM002:"))
+        self.assertEqual((raised.exception.line, raised.exception.column), (2, 13))
+        self.assertTrue(str(raised.exception).startswith("2:13: SEM002:"))
 
     def test_int_literals_and_constant_arithmetic_obey_signed_64_bit_range(self) -> None:
         analyze(
@@ -311,7 +334,7 @@ class SemanticTests(unittest.TestCase):
             ),
             "out-of-scope name": (
                 "fn main() -> void { { int value = 1; } println(value); }",
-                "1:46: SEM002: undeclared variable 'value'",
+                "1:48: SEM002: undeclared variable 'value'",
             ),
             "break outside loop": (
                 "fn main() -> void { break; }",

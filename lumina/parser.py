@@ -9,6 +9,7 @@ from lumina.ast import (
     BlockStmt,
     BreakStmt,
     CallExpr,
+    CastExpr,
     ClassDecl,
     ClassField,
     ClassMethod,
@@ -168,11 +169,23 @@ class Parser:
 
     def _import_declaration(self) -> ImportDecl:
         start = self.stream.previous()
-        if not self.stream.check(TokenType.IDENTIFIER, TokenType.TYPE_STRING):
-            raise ParseError("expected module name after 'import'", self.stream.peek())
-        module_name = self.stream.advance().lexeme
+        module_path: str | None = None
+        if self.stream.check(TokenType.STRING_LITERAL):
+            token = self.stream.advance()
+            module_path = str(token.literal)
+            module_name = module_path.replace("\\", "/").rsplit("/", 1)[-1]
+            if module_name.lower().endswith(".lum"):
+                module_name = module_name[:-4]
+            if not module_name:
+                raise ParseError("expected module path after 'import'", token)
+        else:
+            if not self.stream.check(TokenType.IDENTIFIER, TokenType.TYPE_STRING):
+                raise ParseError("expected module name after 'import'", self.stream.peek())
+            module_name = self.stream.advance().lexeme
         self.stream.consume(TokenType.SEMICOLON, "expected ';' after import")
-        return ImportDecl(module_name, line=start.line, column=start.column)
+        return ImportDecl(
+            module_name, module_path, line=start.line, column=start.column
+        )
 
     def _class_declaration(self) -> ClassDecl:
         start = self.stream.previous()
@@ -181,9 +194,9 @@ class Parser:
         ).lexeme
         superclass = None
         if self.stream.match(TokenType.EXTENDS):
-            superclass = self.stream.consume(
-                TokenType.IDENTIFIER, "expected superclass name after 'extends'"
-            ).lexeme
+            superclass = self._qualified_identifier(
+                "expected superclass name after 'extends'"
+            )
         self.stream.consume(TokenType.LEFT_BRACE, "expected '{' after class name")
         fields: list[ClassField] = []
         methods: list[ClassMethod] = []
@@ -297,7 +310,7 @@ class Parser:
     def _type_ref(self) -> TypeRef:
         if self.stream.check(TokenType.IDENTIFIER):
             token = self.stream.advance()
-            name = token.lexeme
+            name = self._qualified_identifier_tail(token.lexeme)
         elif self.stream.check(
             TokenType.TYPE_INT,
             TokenType.TYPE_FLOAT,
@@ -316,6 +329,17 @@ class Parser:
             )
             name += "[]"
         return TypeRef(name, line=token.line, column=token.column)
+
+    def _qualified_identifier(self, message: str) -> str:
+        token = self.stream.consume(TokenType.IDENTIFIER, message)
+        return self._qualified_identifier_tail(token.lexeme)
+
+    def _qualified_identifier_tail(self, name: str) -> str:
+        while self.stream.match(TokenType.DOT):
+            name += "." + self.stream.consume(
+                TokenType.IDENTIFIER, "expected name after '.'"
+            ).lexeme
+        return name
 
     def _var_declaration(
         self, expect_semicolon: bool = True
@@ -528,6 +552,11 @@ class Parser:
             return False
         next_index = self.stream.current + 1
         while (
+            self.stream.tokens[next_index].type is TokenType.DOT
+            and self.stream.tokens[next_index + 1].type is TokenType.IDENTIFIER
+        ):
+            next_index += 2
+        while (
             self.stream.tokens[next_index].type is TokenType.LEFT_BRACKET
             and self.stream.tokens[next_index + 1].type is TokenType.RIGHT_BRACKET
         ):
@@ -732,6 +761,39 @@ class Parser:
         return expression
 
     def _primary(self) -> Expr:
+        if self.stream.match(TokenType.CAST):
+            token = self.stream.previous()
+            self.stream.consume(TokenType.LESS, "expected '<' after 'cast'")
+            target_type = self._type_ref()
+            self.stream.consume(TokenType.GREATER, "expected '>' after cast type")
+            self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after cast type")
+            operand = self._expression()
+            self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after cast")
+            return CastExpr(
+                target_type, operand, line=token.line, column=token.column
+            )
+        cast_types = {
+            TokenType.TYPE_INT,
+            TokenType.TYPE_FLOAT,
+            TokenType.TYPE_BOOL,
+            TokenType.TYPE_CHAR,
+            TokenType.TYPE_STRING,
+        }
+        if (
+            self.stream.check(*cast_types)
+            and self.stream.tokens[self.stream.current + 1].type
+            is TokenType.LEFT_PAREN
+        ):
+            token = self.stream.advance()
+            self.stream.advance()
+            operand = self._expression()
+            self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after cast")
+            return CastExpr(
+                TypeRef(token.lexeme, line=token.line, column=token.column),
+                operand,
+                line=token.line,
+                column=token.column,
+            )
         if self.stream.match(TokenType.NEW):
             start = self.stream.previous()
             if self.stream.check(
@@ -744,16 +806,11 @@ class Parser:
             ):
                 element_type = self.stream.advance()
                 return self._new_array(start, element_type.lexeme)
-            if (
-                self.stream.check(TokenType.IDENTIFIER)
-                and self.stream.tokens[self.stream.current + 1].type
-                is TokenType.LEFT_BRACKET
-            ):
-                element_type = self.stream.advance()
-                return self._new_array(start, element_type.lexeme)
-            class_name = self.stream.consume(
-                TokenType.IDENTIFIER, "expected class name after 'new'"
-            ).lexeme
+            class_name = self._qualified_identifier(
+                "expected class name after 'new'"
+            )
+            if self.stream.check(TokenType.LEFT_BRACKET):
+                return self._new_array(start, class_name)
             self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after class name")
             return NewExpr(
                 class_name,

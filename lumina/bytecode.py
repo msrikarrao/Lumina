@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from pathlib import Path
 
 from lumina.ast import (
     AssignExpr,
@@ -10,6 +11,7 @@ from lumina.ast import (
     BlockStmt,
     BreakStmt,
     CallExpr,
+    CastExpr,
     ClassDecl,
     CompoundAssignExpr,
     ContinueStmt,
@@ -40,6 +42,7 @@ from lumina.ast import (
     WhileStmt,
 )
 from lumina.semantic import analyze
+from lumina.modules import load_imports
 
 
 class Op(Enum):
@@ -83,6 +86,7 @@ class Op(Enum):
     INCREMENT = auto()
     DECREMENT = auto()
     RETURN = auto()
+    CAST = auto()
 
 
 @dataclass(frozen=True)
@@ -149,6 +153,11 @@ class BytecodeCompiler:
                 self.global_slots[declaration.name] = len(self.global_names)
                 self.global_names.append(declaration.name)
 
+        self._class_declarations = [
+            declaration
+            for declaration in checked_program.declarations
+            if isinstance(declaration, ClassDecl)
+        ]
         initializer = self._compile_initializer(checked_program)
         functions = {
             declaration.name: self._compile_function(declaration)
@@ -717,6 +726,10 @@ class BytecodeCompiler:
             if operation is not None:
                 self._emit(operation, node=expression)
             return
+        if isinstance(expression, CastExpr):
+            self._compile_expression(expression.operand)
+            self._emit(Op.CAST, expression.target_type.name, expression)
+            return
         if isinstance(expression, BinaryExpr):
             self._compile_binary(expression)
             return
@@ -731,6 +744,13 @@ class BytecodeCompiler:
             return
         if isinstance(expression, CallExpr):
             if isinstance(expression.callee, NameExpr):
+                if any(
+                    declaration.name == expression.callee.name
+                    for declaration in self._class_declarations
+                ):
+                    self._compile_expression(expression.arguments[0])
+                    self._emit(Op.CAST, expression.callee.name, expression)
+                    return
                 if (
                     self.current_class is not None
                     and self._class_method_exists(
@@ -950,7 +970,11 @@ class BytecodeCompiler:
             self._patch(jump, continue_target)
 
 
-def compile_program(program: Program) -> BytecodeProgram:
+def compile_program(
+    program: Program, source_path: Path | None = None
+) -> BytecodeProgram:
+    if source_path is not None:
+        program = load_imports(program, source_path)
     return BytecodeCompiler().compile(program)
 
 

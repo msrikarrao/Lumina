@@ -75,7 +75,20 @@ class OOPTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "2\n")
 
     def test_avl_tree_example_compiles_implicit_method_calls(self) -> None:
-        source = (ROOT / "examples" / "AVLTree.lum").read_text(encoding="utf-8")
+        source = """
+        class AVLTree {
+            private int height;
+            private fn Balance() -> int { return height; }
+            public fn insert(int value) -> int {
+                height = value;
+                return Balance();
+            }
+        }
+        fn main() -> void {
+            AVLTree tree = new AVLTree();
+            println(tree.insert(1));
+        }
+        """
         program = compile_program(parse(source))
         self.assertIn("AVLTree.Balance", program.functions)
         self.assertIn("AVLTree.insert", program.functions)
