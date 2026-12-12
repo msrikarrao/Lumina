@@ -1,6 +1,7 @@
 import String;
 import io;
 import math;
+import array;
 
 class QueueSlot {
     private string label;

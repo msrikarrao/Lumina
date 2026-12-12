@@ -1,3 +1,5 @@
+import array;
+
 fn main() -> void {
     const int[] locked = [1, 2, 3];
     array.set(locked, 0, 99);

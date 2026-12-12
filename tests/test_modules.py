@@ -216,8 +216,19 @@ class ModuleTests(unittest.TestCase):
                     compile_program(parse(source))
                 self.assertIn(expected, str(raised.exception))
 
-    def test_array_module_is_available_without_an_import(self) -> None:
+    def test_array_module_requires_an_explicit_import(self) -> None:
         source = """
+        fn main() -> void {
+            int[] values = [1, 2];
+            array.set(values, 1, array.get(values, 0) + 4);
+            println(array.len(values), values);
+        }
+        """
+        with self.assertRaisesRegex(SemanticError, "module 'array' is not imported"):
+            compile_program(parse(source))
+
+        source = """
+        import array;
         fn main() -> void {
             int[] values = [1, 2];
             array.set(values, 1, array.get(values, 0) + 4);
@@ -291,6 +302,7 @@ class ModuleTests(unittest.TestCase):
             'import String; fn main() -> void { char[] chars = String.toChars("a"); chars[0] = "b"; }',
             'import String; fn main() -> void { char[] chars = String.toChars("a"); chars[true] = \'b\'; }',
             'import String; fn main() -> void { const char[] chars = String.toChars("a"); chars[0] = \'b\'; }',
+            'import String; fn main() -> void { const char[] chars = String.toChars("a"); del chars; }',
         )
         for source in invalid_sources:
             with self.subTest(source=source):

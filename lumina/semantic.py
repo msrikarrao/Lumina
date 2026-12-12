@@ -1681,7 +1681,7 @@ class SemanticAnalyzer:
         module = _MODULE_SIGNATURES.get(module_name)
         if module is None:
             self._fail("SEM004", f"unknown module {module_name!r}", member.object)
-        if module_name != "array" and module_name not in self.imported_modules:
+        if module_name not in self.imported_modules:
             self._fail(
                 "SEM004",
                 f"module {module_name!r} is not imported; add 'import "
