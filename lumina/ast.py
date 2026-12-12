@@ -8,6 +8,14 @@ from typing import TypeAlias
 class Node:
     line: int | None = None
     column: int | None = None
+    end_line: int | None = None
+    end_column: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.end_line is None:
+            object.__setattr__(self, "end_line", self.line)
+        if self.end_column is None and self.column is not None:
+            object.__setattr__(self, "end_column", self.column + 1)
 
 
 @dataclass(frozen=True)
@@ -312,7 +320,7 @@ def _format_node(node: object, depth: int, lines: list[str]) -> None:
 
     lines.append(f"{indent}{type(node).__name__}")
     for field in fields(node):
-        if field.name in {"line", "column"}:
+        if field.name in {"line", "column", "end_line", "end_column"}:
             continue
         value = getattr(node, field.name)
         if hasattr(value, "__dataclass_fields__") or isinstance(value, list):

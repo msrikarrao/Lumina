@@ -20,11 +20,19 @@ class LuminaRuntimeError(Exception):
         function_name: str,
         line: int | None,
         column: int | None,
+        end_line: int | None = None,
+        end_column: int | None = None,
     ) -> None:
         self.message = message
         self.function_name = function_name
         self.line = line
         self.column = column
+        self.end_line = end_line if end_line is not None else line
+        self.end_column = (
+            end_column
+            if end_column is not None
+            else (column + 1 if column is not None else None)
+        )
         location = f"{line}:{column}: " if line is not None and column is not None else ""
         super().__init__(f"{location}runtime error in {function_name}: {message}")
 
@@ -90,12 +98,8 @@ class VirtualMachine:
         }
 
     def run(self, program: BytecodeProgram) -> object:
-        self.program = program
-        self.globals = [_UNINITIALIZED for _ in program.global_names]
-        self.stack = []
-        self.frames = []
-        self.last_result = None
-        self._execute_chunk(program.initializer, [])
+        self.install_program(program)
+        self.execute_chunk(program.initializer)
 
         main = program.functions.get("main")
         if main is None:
@@ -104,7 +108,47 @@ class VirtualMachine:
             raise LuminaRuntimeError(
                 "'main' must not have parameters", "main", None, None
             )
-        return self._execute_chunk(main, [])
+        return self.execute_chunk(main)
+
+    def install_program(
+        self, program: BytecodeProgram, preserve_globals: bool = False
+    ) -> None:
+        previous_globals: dict[str, object] = {}
+        if preserve_globals and self.program is not None:
+            previous_globals = dict(zip(self.program.global_names, self.globals))
+        self.program = program
+        self.globals = [
+            previous_globals.get(name, _UNINITIALIZED)
+            for name in program.global_names
+        ]
+        self.stack = []
+        self.frames = []
+        self.last_result = None
+
+    def execute_chunk(
+        self, chunk: CodeChunk, arguments: list[object] | None = None
+    ) -> object:
+        if self.program is None:
+            raise LuminaRuntimeError("no bytecode program loaded", "<program>", None, None)
+        if self.frames or self.stack:
+            raise LuminaRuntimeError("virtual machine is already executing", "<program>", None, None)
+        try:
+            return self._execute_chunk(chunk, arguments or [])
+        finally:
+            self.stack.clear()
+            self.frames.clear()
+
+    def execute_function(
+        self, name: str, arguments: list[object] | None = None
+    ) -> object:
+        if self.program is None:
+            raise LuminaRuntimeError("no bytecode program loaded", "<program>", None, None)
+        chunk = self.program.functions.get(name)
+        if chunk is None:
+            raise LuminaRuntimeError(
+                f"unknown function {name!r}", "<program>", None, None
+            )
+        return self.execute_chunk(chunk, arguments)
 
     def _execute_chunk(self, chunk: CodeChunk, arguments: list[object]) -> object:
         if len(arguments) != chunk.parameter_count:
@@ -126,6 +170,14 @@ class VirtualMachine:
         return self.last_result
 
     def _execute_instruction(self) -> None:
+        stack_before = self.stack.copy()
+        try:
+            self._execute_instruction_inner()
+        except LuminaRuntimeError:
+            self.stack[:] = stack_before
+            raise
+
+    def _execute_instruction_inner(self) -> None:
         frame = self.frames[-1]
         if frame.instruction_pointer >= len(frame.chunk.instructions):
             self._raise_runtime_error(
@@ -184,6 +236,12 @@ class VirtualMachine:
             return
         if op is Op.POP:
             self._pop(frame, instruction)
+            return
+        if op is Op.STRING_TO_CHARS:
+            value = self._pop(frame, instruction)
+            self.stack.append(
+                self._string_to_chars_value(value, frame, instruction)
+            )
             return
         if op is Op.ARRAY_BUILD:
             count = self._integer_operand(frame, instruction)
@@ -270,7 +328,11 @@ class VirtualMachine:
             array = self._pop(frame, instruction)
             current_value = self._array_get(frame, instruction, array, index)
             binary_instruction = Instruction(
-                operation, line=instruction.line, column=instruction.column
+                operation,
+                line=instruction.line,
+                column=instruction.column,
+                end_line=instruction.end_line,
+                end_column=instruction.end_column,
             )
             result = self._binary_operation(
                 frame, binary_instruction, current_value, value
@@ -799,7 +861,11 @@ class VirtualMachine:
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
         self._expect_native_count(arguments, 1, frame, instruction)
-        value = arguments[0]
+        return self._string_to_chars_value(arguments[0], frame, instruction)
+
+    def _string_to_chars_value(
+        self, value: object, frame: _Frame, instruction: Instruction
+    ) -> _CharArrayObject:
         if value is None:
             self._raise_runtime_error(
                 frame, instruction, "String.toChars cannot convert null"
@@ -1268,6 +1334,8 @@ class VirtualMachine:
             frame.chunk.name,
             instruction.line if instruction is not None else None,
             instruction.column if instruction is not None else None,
+            instruction.end_line if instruction is not None else None,
+            instruction.end_column if instruction is not None else None,
         )
 
 

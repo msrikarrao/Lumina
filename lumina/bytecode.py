@@ -73,6 +73,7 @@ class Op(Enum):
     JUMP_IF_TRUE = auto()
     CALL = auto()
     CALL_MODULE = auto()
+    STRING_TO_CHARS = auto()
     ARRAY_BUILD = auto()
     ARRAY_NEW = auto()
     ARRAY_GET = auto()
@@ -95,6 +96,8 @@ class Instruction:
     operand: int | str | tuple[str, int] | tuple[str, str, int] | None = None
     line: int | None = None
     column: int | None = None
+    end_line: int | None = None
+    end_column: int | None = None
 
 
 @dataclass(frozen=True)
@@ -808,17 +811,24 @@ class BytecodeCompiler:
             ) and expression.callee.object.name in {
                 "math", "io", "String", "array"
             }:
-                for argument in expression.arguments:
-                    self._compile_expression(argument)
-                self._emit(
-                    Op.CALL_MODULE,
-                    (
-                        expression.callee.object.name,
-                        expression.callee.name,
-                        len(expression.arguments),
-                    ),
-                    expression,
-                )
+                if (
+                    expression.callee.object.name == "String"
+                    and expression.callee.name == "toChars"
+                ):
+                    self._compile_expression(expression.arguments[0])
+                    self._emit(Op.STRING_TO_CHARS, node=expression)
+                else:
+                    for argument in expression.arguments:
+                        self._compile_expression(argument)
+                    self._emit(
+                        Op.CALL_MODULE,
+                        (
+                            expression.callee.object.name,
+                            expression.callee.name,
+                            len(expression.arguments),
+                        ),
+                        expression,
+                    )
             elif isinstance(expression.callee, MemberExpr):
                 self._compile_expression(expression.callee.object)
                 for argument in expression.arguments:
@@ -949,7 +959,11 @@ class BytecodeCompiler:
     ) -> int:
         line = getattr(node, "line", None)
         column = getattr(node, "column", None)
-        self.instructions.append(Instruction(op, operand, line, column))
+        end_line = getattr(node, "end_line", line)
+        end_column = getattr(node, "end_column", column)
+        self.instructions.append(
+            Instruction(op, operand, line, column, end_line, end_column)
+        )
         return len(self.instructions) - 1
 
     def _patch(self, index: int, target: int) -> None:
@@ -959,6 +973,8 @@ class BytecodeCompiler:
             target,
             instruction.line,
             instruction.column,
+            instruction.end_line,
+            instruction.end_column,
         )
 
     def _patch_loop_jumps(

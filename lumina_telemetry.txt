@@ -1,0 +1,1 @@
+TEMP-A1 [HIGH]=87 (offset=12)

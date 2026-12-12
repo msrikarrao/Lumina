@@ -1,0 +1,87 @@
+import String;
+import io;
+import math;
+
+class SensorReading {
+    private string sensorId;
+    public int value;
+    public int limit;
+
+    public SensorReading(string sensorId, int value, int limit) {
+        this.sensorId = sensorId;
+        this.value = math.max(value, 0);
+        this.limit = math.max(limit, 1);
+    }
+
+    public fn adjust(int mode, int delta) -> void {
+        const int mag = math.abs(delta);
+        switch (mode) {
+            case 1:
+                value = math.min(value + mag, 500);
+                break;
+            case 2:
+                value = math.max(value - mag, 0);
+                break;
+            default:
+                value = value + 1;
+                break;
+        }
+    }
+
+    public fn formatReading() -> string {
+        const string badge = value > limit ? "HIGH" : "NORMAL";
+        const string p1 = String.concat(sensorId, " [");
+        const string p2 = String.concat(p1, badge);
+        const string p3 = String.concat(p2, "]=");
+        return String.concat(p3, String.toString(value));
+    }
+}
+
+class CalibratedSensor extends SensorReading {
+    private int offset;
+
+    public CalibratedSensor(string sensorId, int value, int limit, int offset) {
+        super(sensorId, value, limit);
+        this.offset = offset;
+    }
+
+    public fn calibrate() -> void {
+        value = math.max(value + offset, 0);
+    }
+
+    public fn detailedSummary() -> string {
+        const string head = formatReading();
+        const string tail = String.concat(" (offset=", String.toString(offset));
+        return String.concat(head, String.concat(tail, ")"));
+    }
+}
+
+fn main() -> void {
+    int[] commands = new int[3];
+    array.set(commands, 0, 1);
+    array.set(commands, 1, 2);
+    array.set(commands, 2, 0);
+
+    const int count = array.len(commands);
+    const CalibratedSensor tempNode = new CalibratedSensor("TEMP-A1", 65, 80, 12);
+
+    tempNode.adjust(array.get(commands, 0), -10);
+    tempNode.calibrate();
+
+    const string summary = tempNode.detailedSummary();
+    print("Telemetry -> ");
+    println(summary);
+
+    io.writeFile("lumina_telemetry.txt", summary);
+    const string fileData = io.readFile("lumina_telemetry.txt");
+    print("Stored length: ");
+    println(String.toString(String.len(fileData)));
+    print("Command slots: ");
+    println(String.toString(count));
+
+    SensorReading spare = null;
+    if (spare == null) {
+        println("Spare sensor is null");
+    }
+
+}

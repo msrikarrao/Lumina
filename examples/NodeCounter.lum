@@ -1,0 +1,80 @@
+import String;
+import math;
+import io;
+import array;
+class NodeCounter {
+    private string name;
+    public int value;
+
+    public NodeCounter(string name, int initialVal) {
+        this.name = name;
+        this.value = math.max(initialVal, 0);
+    }
+
+    public fn adjust(int mode, int delta) -> void {
+        const int span = math.abs(delta);
+        switch (mode) {
+            case 1:
+                value = math.min(value + span, 250);
+                break;
+            case 2:
+                value = math.max(value - span, 0);
+                break;
+            default:
+                value = value + 3;
+                break;
+        }
+    }
+
+    public fn renderLabel() -> string {
+        const string tier = value >= 75 ? "ACTIVE" : "IDLE";
+        const string s1 = String.concat(name, "[");
+        const string s2 = String.concat(s1, tier);
+        const string s3 = String.concat(s2, "]=");
+        return String.concat(s3, String.toString(value));
+    }
+}
+
+class BoostedCounter extends NodeCounter {
+    private int stepBonus;
+
+    public BoostedCounter(string name, int initialVal, int stepBonus) {
+        super(name, initialVal);
+        this.stepBonus = math.max(stepBonus, 0);
+    }
+
+    public fn boostOnce() -> void {
+        value = value + stepBonus;
+    }
+}
+
+fn main() -> void {
+    int[] weights = new int[3];
+    array.set(weights, 0, 40);
+    array.set(weights, 1, 15);
+    array.set(weights, 2, 25);
+
+    const int size = array.len(weights);
+    const int w0 = array.get(weights, 0);
+    const int w1 = array.get(weights, 1);
+
+    BoostedCounter counter = new BoostedCounter("lumina_morning", size == 3 ? w0 : 10, w1);
+    counter.adjust(1, -5);
+    counter.boostOnce();
+
+    const string report = counter.renderLabel();
+    print("Status -> ");
+    println(report);
+
+    io.writeFile("lumina_morning_test.txt", report);
+    const string saved = io.readFile("lumina_morning_test.txt");
+    print("Chars: ");
+    println(String.toString(String.len(saved)));
+
+    NodeCounter fallback = null;
+    if (fallback == null) {
+        println("Fallback is null");
+    }
+
+    del counter;
+}

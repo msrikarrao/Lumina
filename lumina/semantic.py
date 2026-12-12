@@ -152,11 +152,19 @@ class SemanticError(Exception):
         message: str,
         line: int | None = None,
         column: int | None = None,
+        end_line: int | None = None,
+        end_column: int | None = None,
     ) -> None:
         self.code = code
         self.message = message
         self.line = line
         self.column = column
+        self.end_line = end_line if end_line is not None else line
+        self.end_column = (
+            end_column
+            if end_column is not None
+            else (column + 1 if column is not None else None)
+        )
         location = f"{line}:{column}: " if line is not None and column is not None else ""
         super().__init__(f"{location}{code}: {message}")
 
@@ -165,7 +173,14 @@ class SemanticErrors(SemanticError):
     def __init__(self, errors: list[SemanticError]) -> None:
         self.errors = errors
         first = errors[0]
-        super().__init__(first.code, first.message, first.line, first.column)
+        super().__init__(
+            first.code,
+            first.message,
+            first.line,
+            first.column,
+            first.end_line,
+            first.end_column,
+        )
         self.args = ("\n".join(str(e) for e in errors),)
 
 
@@ -2249,6 +2264,8 @@ class SemanticAnalyzer:
             message,
             node.line if node is not None else None,
             node.column if node is not None else None,
+            node.end_line if node is not None else None,
+            node.end_column if node is not None else None,
         )
 
 

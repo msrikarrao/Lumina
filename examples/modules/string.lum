@@ -1,4 +1,5 @@
 import String;
+import array;
 
 fn main() -> void {
     string word = String.concat("Lu", "mina");

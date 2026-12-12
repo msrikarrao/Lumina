@@ -19,8 +19,11 @@ if __package__ in {None, ""}:
 from lumina.ansi import init as _ansi_init, styled
 from lumina.ast import format_ast
 from lumina.bytecode import compile_program, format_bytecode
+from lumina.cache import load_cached_program, write_cached_program
+from lumina.diagnostics import format_diagnostic
 from lumina.lexer import LexError, LexErrors, Lexer, format_tokens
 from lumina.parser import ParseError, ParseErrors, Parser
+from lumina.repl import run_repl
 from lumina.semantic import SemanticError, SemanticErrors
 from lumina.vm import LuminaRuntimeError, VirtualMachine
 
@@ -33,12 +36,21 @@ def _error(text: str) -> str:
     return styled(text, "red", bold=True)
 
 
+def _report_error(path: Path, source: str, error: object) -> None:
+    print(_error(format_diagnostic(path, source, error)), file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     argument_parser = argparse.ArgumentParser(
         prog="lumina",
         description="Compile and run a Lumina v0.1 program",
     )
-    argument_parser.add_argument("file", type=Path, help="source file (.lum)")
+    argument_parser.add_argument(
+        "file", type=Path, nargs="?", help="source file (.lum)"
+    )
+    argument_parser.add_argument(
+        "--repl", action="store_true", help="start an interactive REPL"
+    )
     inspection = argument_parser.add_mutually_exclusive_group()
     inspection.add_argument("--tokens", action="store_true", help="print tokens")
     inspection.add_argument("--ast", action="store_true", help="print parsed AST")
@@ -56,6 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _ansi_init()
 
+    if args.repl:
+        if args.file is not None:
+            argument_parser.error("--repl cannot be used with a source file")
+        return run_repl()
+    if args.file is None:
+        return run_repl()
     if args.file.suffix.lower() != ".lum":
         print(_error("lumina: source file must use the .lum extension"), file=sys.stderr)
         return 2
@@ -65,32 +83,42 @@ def main(argv: list[str] | None = None) -> int:
         print(_error(f"lumina: cannot read {args.file}: {error}"), file=sys.stderr)
         return 2
 
+    bytecode = None if args.tokens or args.ast else load_cached_program(args.file)
     try:
-        tokens = Lexer(source).scan_tokens()
+        if bytecode is None:
+            tokens = Lexer(source).scan_tokens()
         if args.tokens:
             print(_header(f"=== tokens: {args.file} ==="))
             print(format_tokens(tokens))
             return 0
-        program = Parser(tokens).parse()
-        if args.ast:
-            print(_header(f"=== ast: {args.file} ==="))
-            print(format_ast(program))
-            return 0
-        bytecode = compile_program(program, args.file)
+        if bytecode is None:
+            program = Parser(tokens).parse()
+            if args.ast:
+                print(_header(f"=== ast: {args.file} ==="))
+                print(format_ast(program))
+                return 0
+            bytecode = compile_program(program, args.file)
+            try:
+                write_cached_program(args.file, bytecode)
+            except OSError as error:
+                print(
+                    _error(f"lumina: cannot write bytecode cache: {error}"),
+                    file=sys.stderr,
+                )
     except LexErrors as error:
         for e in error.errors:
-            print(_error(f"lumina: {e}"), file=sys.stderr)
+            _report_error(args.file, source, e)
         return 1
     except ParseErrors as error:
         for e in error.errors:
-            print(_error(f"lumina: {e}"), file=sys.stderr)
+            _report_error(args.file, source, e)
         return 1
     except SemanticErrors as error:
         for e in error.errors:
-            print(_error(f"lumina: {e}"), file=sys.stderr)
+            _report_error(args.file, source, e)
         return 1
     except (LexError, ParseError, SemanticError) as error:
-        print(_error(f"lumina: {error}"), file=sys.stderr)
+        _report_error(args.file, source, error)
         return 1
 
     if args.bytecode:
@@ -101,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         VirtualMachine().run(bytecode)
     except LuminaRuntimeError as error:
-        print(_error(f"lumina: {error}"), file=sys.stderr)
+        _report_error(args.file, source, error)
         return 1
     return 0
 

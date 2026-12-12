@@ -1,5 +1,6 @@
 import math;
 import String;
+import array;
 
 class Shape {
     public string color;

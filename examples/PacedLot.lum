@@ -1,0 +1,84 @@
+import String;
+import io;
+import math;
+
+class QueueSlot {
+    private string label;
+    public int load;
+    public int quota;
+
+    public QueueSlot(string label, int load, int quota) {
+        this.label = label;
+        this.load = math.max(load, 0);
+        this.quota = math.max(quota, 5);
+    }
+
+    public fn updateLoad(int opCode, int delta) -> void {
+        const int mag = math.abs(delta);
+        switch (opCode) {
+            case 1:
+                load = math.min(load + mag, quota);
+                break;
+            case 2:
+                load = math.max(load - mag, 0);
+                break;
+            default:
+                load = load + 4;
+                break;
+        }
+    }
+
+    public fn badge() -> string {
+        const string flag = load >= quota ? "FULL" : "OPEN";
+        const string p1 = String.concat(label, "(");
+        const string p2 = String.concat(p1, flag);
+        const string p3 = String.concat(p2, ")=");
+        return String.concat(p3, String.toString(load));
+    }
+}
+
+class PacedSlot extends QueueSlot {
+    private int stepGain;
+
+    public PacedSlot(string label, int load, int quota, int stepGain) {
+        super(label, load, quota);
+        this.stepGain = math.max(stepGain, 0);
+    }
+
+    public fn advance() -> void {
+        load = math.min(load + stepGain, quota);
+    }
+
+    public fn fullStatus() -> string {
+        const string prefix = badge();
+        const string suffix = String.concat(" [+", String.toString(stepGain));
+        return String.concat(prefix, String.concat(suffix, "]"));
+    }
+}
+
+fn main() -> void {
+    int[] codes = new int[2];
+    array.set(codes, 0, 1);
+    array.set(codes, 1, 2);
+
+    const int activeCode = array.get(codes, 0);
+    const PacedSlot slot = new PacedSlot("QUEUE-04", 30, 100, 12);
+
+    slot.updateLoad(activeCode, 25);
+    slot.advance();
+
+    const string line = slot.fullStatus();
+    print("Snapshot -> ");
+    println(line);
+
+    io.writeFile("lumina_queue_test.txt", line);
+    const string loaded = io.readFile("lumina_queue_test.txt");
+    print("Length: ");
+    println(String.toString(String.len(loaded)));
+
+    QueueSlot vacant = null;
+    if (vacant == null) {
+        println("Vacant slot is null");
+    }
+
+}

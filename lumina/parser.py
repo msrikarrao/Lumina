@@ -54,6 +54,10 @@ class ParseError(Exception):
     def __init__(self, message: str, token: Token) -> None:
         self.message = message
         self.token = token
+        self.line = token.line
+        self.column = token.column
+        self.end_line = token.end_line
+        self.end_column = token.end_column
         where = "end of file" if token.type is TokenType.EOF else repr(token.lexeme)
         super().__init__(f"{token.line}:{token.column}: {message} at {where}")
 
@@ -601,6 +605,8 @@ class Parser:
                     value,
                     line=operator.line,
                     column=operator.column,
+                    end_line=operator.end_line,
+                    end_column=operator.end_column,
                 )
             current_value = NameExpr(
                 expression.name,
@@ -613,12 +619,16 @@ class Parser:
                 value,
                 line=operator.line,
                 column=operator.column,
+                end_line=operator.end_line,
+                end_column=operator.end_column,
             )
             return AssignExpr(
                 expression,
                 operation,
                 line=operator.line,
                 column=operator.column,
+                end_line=operator.end_line,
+                end_column=operator.end_column,
             )
         return expression
 
@@ -680,6 +690,8 @@ class Parser:
                 right,
                 line=operator_token.line,
                 column=operator_token.column,
+                end_line=operator_token.end_line,
+                end_column=operator_token.end_column,
             )
         return expression
 
@@ -820,10 +832,20 @@ class Parser:
             )
         if self.stream.match(TokenType.THIS):
             token = self.stream.previous()
-            return ThisExpr(line=token.line, column=token.column)
+            return ThisExpr(
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
+            )
         if self.stream.match(TokenType.SUPER):
             token = self.stream.previous()
-            return SuperExpr(line=token.line, column=token.column)
+            return SuperExpr(
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
+            )
         if self.stream.match(TokenType.LEFT_BRACKET):
             start = self.stream.previous()
             elements: list[Expr] = []
@@ -841,14 +863,33 @@ class Parser:
         if self.stream.match(TokenType.FALSE):
             token = self.stream.previous()
             return LiteralExpr(
-                False, "bool", line=token.line, column=token.column
+                False,
+                "bool",
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
             )
         if self.stream.match(TokenType.TRUE):
             token = self.stream.previous()
-            return LiteralExpr(True, "bool", line=token.line, column=token.column)
+            return LiteralExpr(
+                True,
+                "bool",
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
+            )
         if self.stream.match(TokenType.NULL):
             token = self.stream.previous()
-            return LiteralExpr(None, "null", line=token.line, column=token.column)
+            return LiteralExpr(
+                None,
+                "null",
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
+            )
         if self.stream.check(
             TokenType.INT_LITERAL,
             TokenType.FLOAT_LITERAL,
@@ -867,13 +908,27 @@ class Parser:
                 literal_types[token.type],
                 line=token.line,
                 column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
             )
         if self.stream.match(TokenType.IDENTIFIER):
             token = self.stream.previous()
-            return NameExpr(token.lexeme, line=token.line, column=token.column)
+            return NameExpr(
+                token.lexeme,
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
+            )
         if self.stream.match(TokenType.TYPE_STRING):
             token = self.stream.previous()
-            return NameExpr("string", line=token.line, column=token.column)
+            return NameExpr(
+                "string",
+                line=token.line,
+                column=token.column,
+                end_line=token.end_line,
+                end_column=token.end_column,
+            )
         if self.stream.match(TokenType.LEFT_PAREN):
             expression = self._expression()
             self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after expression")

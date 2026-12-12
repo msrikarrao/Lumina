@@ -1,0 +1,77 @@
+import String;
+import math;
+import array;
+class Job {
+    private string title;
+    public int weight;
+    public bool done;
+
+    public Job(string title, int weight) {
+        this.title = title;
+        this.weight = math.max(weight, 1);
+        this.done = false;
+    }
+
+    public fn complete() -> void {
+        done = true;
+    }
+
+    public fn tag() -> string {
+        const string state = done ? "DONE" : "TODO";
+        const string p1 = String.concat("[", state);
+        const string p2 = String.concat(p1, "] ");
+        return String.concat(p2, title);
+    }
+}
+
+class UrgentJob extends Job {
+    private int boost;
+
+    public UrgentJob(string title, int weight, int boost) {
+        super(title, weight);
+        this.boost = math.max(boost, 0);
+    }
+
+    public fn applyBoost(int tier) -> void {
+        switch (tier) {
+            case 1:
+                weight = math.min(weight + boost, 100);
+                break;
+            case 2:
+                weight = math.min(weight + boost * 2, 100);
+                break;
+            default:
+                weight = math.max(weight - 1, 1);
+                break;
+        }
+    }
+
+    public fn report() -> string {
+        const string head = tag();
+        const string mid = String.concat(" (W=", String.toString(weight));
+        return String.concat(head, String.concat(mid, ")"));
+    }
+}
+
+fn main() -> void {
+    int[] tiers = new int[2];
+    array.set(tiers, 0, 2);
+    array.set(tiers, 1, 1);
+
+    const int firstTier = array.get(tiers, 0);
+    const Job normalJob = new Job("Write parser test", 10);
+    const UrgentJob hotJob = new UrgentJob("Patch VM loop", 15, 10);
+
+    hotJob.applyBoost(firstTier);
+    hotJob.complete();
+
+    print("Normal -> ");
+    println(normalJob.tag());
+    print("Urgent -> ");
+    println(hotJob.report());
+
+    Job standby = null;
+    if (standby == null) {
+        println("No standby job");
+    }
+}

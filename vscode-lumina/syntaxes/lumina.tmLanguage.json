@@ -225,8 +225,15 @@
       "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
     },
     "const-variables": {
-      "name": "variable.other.constant.lumina",
-      "match": "\\b[A-Z][A-Z0-9_]+\\b"
+      "patterns": [
+        {
+          "comment": "const declaration — colors the variable name at declaration site",
+          "match": "(?<=\\bconst\\b.{1,60}\\s)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*[=;,])",
+          "captures": {
+            "1": { "name": "variable.other.constant.lumina" }
+          }
+        }
+      ]
     },
     "variables": {
       "name": "variable.other.readwrite.lumina",

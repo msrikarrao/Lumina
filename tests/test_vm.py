@@ -190,6 +190,7 @@ class VirtualMachineTests(unittest.TestCase):
     def test_increment_add_assign_and_array_input_loop(self) -> None:
         source = """
         import String;
+        import array;
         fn main() -> void {
             int total = 0;
             for (int i = 0; i < 4; i++) {
@@ -217,6 +218,7 @@ class VirtualMachineTests(unittest.TestCase):
     ) -> None:
         output, _ = execute(
             """
+            import array;
             fn main() -> void {
                 int[] numbers = new int[3];
                 bool[] flags = new bool[2];

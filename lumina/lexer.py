@@ -136,6 +136,8 @@ class Token:
     literal: object
     line: int
     column: int
+    end_line: int
+    end_column: int
 
     def __str__(self) -> str:
         value = "" if self.literal is None else f" {self.literal!r}"
@@ -143,10 +145,19 @@ class Token:
 
 
 class LexError(Exception):
-    def __init__(self, message: str, line: int, column: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        line: int,
+        column: int,
+        end_line: int | None = None,
+        end_column: int | None = None,
+    ) -> None:
         self.message = message
         self.line = line
         self.column = column
+        self.end_line = end_line if end_line is not None else line
+        self.end_column = end_column if end_column is not None else column + 1
         super().__init__(f"{line}:{column}: {message}")
 
 
@@ -154,7 +165,13 @@ class LexErrors(LexError):
     def __init__(self, errors: list[LexError]) -> None:
         self.errors = errors
         first = errors[0]
-        super().__init__(first.message, first.line, first.column)
+        super().__init__(
+            first.message,
+            first.line,
+            first.column,
+            first.end_line,
+            first.end_column,
+        )
         self.args = ("\n".join(str(e) for e in errors),)
 
 
@@ -180,7 +197,15 @@ class Lexer:
             except LexError as error:
                 errors.append(error)
         self.tokens.append(
-            Token(TokenType.EOF, "", None, self.line, self.column)
+            Token(
+                TokenType.EOF,
+                "",
+                None,
+                self.line,
+                self.column,
+                self.line,
+                self.column,
+            )
         )
         if errors:
             raise LexErrors(errors)
@@ -380,6 +405,8 @@ class Lexer:
                 literal,
                 self.start_line,
                 self.start_column,
+                self.line,
+                self.column,
             )
         )
 

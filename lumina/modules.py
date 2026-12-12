@@ -595,7 +595,7 @@ class _ModuleLoader:
             return node
         updates: dict[str, object] = {}
         for item in fields(node):
-            if item.name in {"line", "column"}:
+            if item.name in {"line", "column", "end_line", "end_column"}:
                 continue
             value = getattr(node, item.name)
             if isinstance(value, ast.TypeRef):

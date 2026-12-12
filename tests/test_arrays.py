@@ -38,6 +38,7 @@ class ArrayTests(unittest.TestCase):
 
     def test_all_supported_array_element_types_and_empty_context(self) -> None:
         source = """
+        import array;
         const string[] tags = ["a", "b"];
         bool[] flags = [true, false];
         char[] letters = ['x', 'y'];
@@ -68,6 +69,7 @@ class ArrayTests(unittest.TestCase):
         self,
     ) -> None:
         source = """
+        import array;
         class Account { public int balance; }
         class Grid {
             public fn echo(int[][] values) -> int[][] { return values; }
@@ -168,7 +170,7 @@ class ArrayTests(unittest.TestCase):
             "fn main() -> void { int value = 1[0]; }",
             "fn takes(int[] values) -> void {} fn main() -> void { takes([true]); }",
             "fn get() -> int[] { return [true]; } fn main() -> void {}",
-            "fn main() -> void { int[] values = [1]; println(array.len(1)); }",
+            "import array; fn main() -> void { int[] values = [1]; println(array.len(1)); }",
         )
         for source in invalid_sources:
             with self.subTest(source=source):
@@ -177,6 +179,7 @@ class ArrayTests(unittest.TestCase):
 
     def test_empty_literals_use_declaration_parameter_and_return_types(self) -> None:
         source = """
+        import array;
         fn create() -> int[] { return []; }
         fn count(int[] values) -> int {
             return array.len(values);
@@ -216,7 +219,7 @@ class ArrayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source_path = Path(directory) / "arrays.lum"
             source_path.write_text(
-                "fn main() -> void { int[][] values = new int[2][2]; "
+                "import array; fn main() -> void { int[][] values = new int[2][2]; "
                 "values[0][0] = 4; "
                 "println(array.len(values), values[0][0], [[5]][0][0]); }",
                 encoding="utf-8",

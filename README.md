@@ -137,7 +137,11 @@ Reload VS Code, then open a `.lum` file. The editor theme determines the exact
 colors.
 
 The CLI also supports `--tokens`, `--ast`, and `--bytecode` for inspecting a
-`.lum` file. Built-in `math`, `io`, and `String` modules require top-level
+`.lum` file. Normal runs cache compiled bytecode in a neighboring `.lumc` file;
+the cache is refreshed when the source or any imported `.lum` file changes.
+Run `lumina` or `lumina --repl` without a source path to start the interactive
+REPL. Bindings and imported modules remain available across submissions.
+Built-in `math`, `io`, and `String` modules require top-level
 imports, such as `import math;`. Array operations and `array.len` do not.
 Local modules can be imported with `import helpers;` to load `helpers.lum`
 beside the importing file, or with a relative path such as

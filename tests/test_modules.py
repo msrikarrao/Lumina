@@ -216,6 +216,16 @@ class ModuleTests(unittest.TestCase):
                     compile_program(parse(source))
                 self.assertIn(expected, str(raised.exception))
 
+    def test_array_module_is_available_without_an_import(self) -> None:
+        source = """
+        fn main() -> void {
+            int[] values = [1, 2];
+            array.set(values, 1, array.get(values, 0) + 4);
+            println(array.len(values), values);
+        }
+        """
+        self.assertEqual(execute(source), "2 [1, 5]\n")
+
     def test_conversion_and_math_domain_failures_are_runtime_errors(self) -> None:
         cases = (
             (
@@ -245,6 +255,7 @@ class ModuleTests(unittest.TestCase):
     def test_to_chars_returns_mutable_char_array_and_empty_array(self) -> None:
         source = """
         import String;
+        import array;
         fn main() -> void {
             char[] chars = String.toChars("abc");
             chars[1] = 'x';
@@ -253,6 +264,26 @@ class ModuleTests(unittest.TestCase):
         }
         """
         self.assertEqual(execute(source), "['a', 'x', 'c'] a x ['o', 'k'] 0\n")
+
+    def test_to_chars_works_with_const_arrays_delete_switch_and_ternary(self) -> None:
+        source = """
+        import String;
+        import array;
+        fn main() -> void {
+            const char[] fixed = String.toChars("Lumina");
+            char selected = true ? fixed[0] : 'x';
+            switch (selected) {
+                case 'L': print(fixed[0]); break;
+                default: print("wrong");
+            }
+            println(array.len(fixed), fixed[5]);
+            char[] chars = String.toChars("");
+            del chars;
+            char[] chars = String.toChars("VM");
+            println(chars, chars[0]);
+        }
+        """
+        self.assertEqual(execute(source), "L6 a\n['V', 'M'] V\n")
 
     def test_to_chars_semantics_validate_arguments_elements_and_const(self) -> None:
         invalid_sources = (

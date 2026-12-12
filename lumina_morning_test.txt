@@ -1,0 +1,1 @@
+lumina_morning[IDLE]=60

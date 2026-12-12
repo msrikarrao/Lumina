@@ -2,7 +2,7 @@
   "name": "Lumina Theme",
   "semanticHighlighting": true,
   "semanticTokenColors": {
-    "variable.readonly": "#4FC1FF"
+    "variable.readonly": "#D4D4D4"
   },
   "tokenColors": [
     {

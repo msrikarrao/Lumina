@@ -1,0 +1,89 @@
+import String;
+import io;
+import math;
+import array;
+
+class Item {
+    private string sku;
+    public int stock;
+    public int threshold;
+
+    public Item(string sku, int stock, int threshold) {
+        this.sku = sku;
+        this.stock = math.max(stock, 0);
+        this.threshold = math.max(threshold, 1);
+    }
+
+    public fn applyDelta(int code, int qty) -> void {
+        const int mag = math.abs(qty);
+        switch (code) {
+            case 1:
+                stock = stock + mag;
+                break;
+            case 2:
+                stock = math.max(stock - mag, 0);
+                break;
+            default:
+                stock = stock;
+                break;
+        }
+    }
+
+    public fn statusText() -> string {
+        const string level = stock <= threshold ? "LOW" : "OK";
+        const string a = String.concat(sku, " [");
+        const string b = String.concat(a, level);
+        const string c = String.concat(b, "]: ");
+        return String.concat(c, String.toString(stock));
+    }
+}
+
+class PerishableItem extends Item {
+    private int shelfDays;
+
+    public PerishableItem(string sku, int stock, int threshold, int shelfDays) {
+        super(sku, stock, threshold);
+        this.shelfDays = math.max(shelfDays, 0);
+    }
+
+    public fn expireDays(int days) -> void {
+        shelfDays = math.max(shelfDays - math.abs(days), 0);
+        if (shelfDays == 0) {
+            stock = 0;
+        }
+    }
+
+    public fn fullSummary() -> string {
+        const string base = statusText();
+        const string tail = String.concat(" | days=", String.toString(shelfDays));
+        return String.concat(base, tail);
+    }
+}
+
+fn main() -> void {
+    int[] ops = new int[2];
+    array.set(ops, 0, 1);
+    array.set(ops, 1, 2);
+
+    const Item crate = new Item("CRATE-01", 12, 10);
+    const PerishableItem milk = new PerishableItem("MILK-09", 20, 8, 7);
+
+    crate.applyDelta(array.get(ops, 1), 5);
+    milk.applyDelta(array.get(ops, 0), 5);
+    milk.expireDays(2);
+
+    print("Item 1 -> ");
+    println(crate.statusText());
+    print("Item 2 -> ");
+    println(milk.fullSummary());
+
+    io.writeFile("inventory_report.txt", milk.fullSummary());
+    const string written = io.readFile("inventory_report.txt");
+    print("Saved chars: ");
+    println(String.toString(String.len(written)));
+
+    Item backup = null;
+    if (backup == null) {
+        println("No backup item");
+    }
+}
