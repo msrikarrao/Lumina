@@ -8,7 +8,7 @@ from lumina.lexer import Lexer
 from lumina.parser import Parser
 from lumina.semantic import SemanticError
 
-_BUILTIN_MODULES = {"String", "array", "io", "math"}
+_BUILTIN_MODULES = {"String", "array", "collections", "convert", "io", "math"}
 
 
 class _Module:

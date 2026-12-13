@@ -6,6 +6,12 @@
   },
   "tokenColors": [
     {
+      "scope": "entity.name.namespace",
+      "settings": {
+        "foreground": "#4EC9B0"
+      }
+    },
+    {
       "scope": "variable.other.constant.lumina",
       "settings": {
         "foreground": "#4FC1FF"

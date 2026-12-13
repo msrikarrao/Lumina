@@ -809,7 +809,7 @@ class BytecodeCompiler:
             elif isinstance(expression.callee, MemberExpr) and isinstance(
                 expression.callee.object, NameExpr
             ) and expression.callee.object.name in {
-                "math", "io", "String", "array"
+                "math", "io", "String", "array", "collections", "convert"
             }:
                 if (
                     expression.callee.object.name == "String"

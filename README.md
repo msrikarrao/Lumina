@@ -23,10 +23,15 @@ error. A `const` array binding cannot be reassigned or mutated through that
 binding. Arrays share their backing storage when assigned, passed to a function,
 or returned.
 
+The `collections` module provides the opaque `map` type, whose keys and values
+are strings. Import `collections` before using `map`; `const` map bindings
+cannot be deleted or mutated through that binding.
+
 Strings also support read-only character indexing with `text[index]`, which
 returns a `char`. String character values cannot be assigned or mutated.
 
-Query an array's length with `array.len(values)`; this helper needs no import.
+Array helpers such as `array.len(values)`, `array.get(...)`, and `array.set(...)`
+are available without importing `array`.
 Use `i++` and `i--` to increment or decrement an `int` or `float` variable by
 one, and `value += amount`, `value -= amount`, `value *= amount`,
 `value /= amount`, or `value %= amount` as shorthand for arithmetic assignment.
@@ -41,8 +46,8 @@ in source order; `break;` exits the nearest loop or switch.
 
 Conditional expressions use `condition ? trueExpr : falseExpr`. The condition
 must be `bool`; branches must have compatible types. Class branches use their
-nearest common superclass, and `null` is compatible with strings and class
-references. The operator is lower precedence than `||`, right-associative, and
+nearest common superclass, and `null` is compatible with reference types. The
+operator is lower precedence than `||`, right-associative, and
 evaluates only the selected branch.
 
 Explicit primitive casts use the target type as a call, for example
@@ -141,8 +146,12 @@ The CLI also supports `--tokens`, `--ast`, and `--bytecode` for inspecting a
 the cache is refreshed when the source or any imported `.lum` file changes.
 Run `lumina` or `lumina --repl` without a source path to start the interactive
 REPL. Bindings and imported modules remain available across submissions.
-Built-in `math`, `io`, and `String` modules require top-level
-imports, such as `import math;`. Array operations and `array.len` do not.
+Built-in `math`, `io`, `String`, `array`, `collections`, and `convert` modules
+require top-level imports, such as `import math;`. The `String` namespace is
+distinct from the `string` type keyword. `collections` provides `create`,
+`create`/`mapNew`, `put`/`mapPut`, `get`/`mapGet`,
+`containsKey`/`mapHas`, `remove`/`mapRemove`, and `size`/`mapSize`;
+`convert` provides `parseInt`, `parseFloat`, `parseBool`, and `format`.
 Local modules can be imported with `import helpers;` to load `helpers.lum`
 beside the importing file, or with a relative path such as
 `import "shared/helpers.lum";`. Imported functions, constants, and classes are

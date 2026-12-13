@@ -64,7 +64,7 @@
           "patterns": [
             {
               "name": "entity.name.namespace",
-              "match": "\\b(?:math|io|String|array|term)\\b"
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*;)"
             }
           ]
         }
@@ -212,7 +212,7 @@
       "patterns": [
         {
           "name": "entity.name.namespace",
-          "match": "\\b(?:math|io|String|array|term)(?=\\s*\\.)"
+          "match": "\\b(?:math|io|String|array|collections|convert)(?=\\s*\\.)"
         },
         {
           "name": "support.function.builtin.lumina",

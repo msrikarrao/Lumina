@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +33,19 @@ class BytecodeCacheTests(unittest.TestCase):
                 with contextlib.redirect_stdout(output):
                     self.assertEqual(main([str(source_path)]), 0)
             self.assertEqual(output.getvalue(), "cached\n")
+
+    def test_cache_format_version_invalidates_old_bytecode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "main.lum"
+            source_path.write_text("fn main() -> void {}", encoding="utf-8")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(main([str(source_path)]), 0)
+            artifact_path = cache_path(source_path)
+            document = json.loads(artifact_path.read_text(encoding="utf-8"))
+            document["version"] -= 1
+            artifact_path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertIsNone(load_cached_program(source_path))
 
     def test_import_changes_invalidate_cache_and_recompile(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

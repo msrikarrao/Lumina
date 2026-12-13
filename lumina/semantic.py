@@ -49,10 +49,11 @@ from lumina.ast import (
 )
 
 _VALUE_TYPES = {"int", "float", "bool", "char", "string"}
-_ALL_TYPES = _VALUE_TYPES | {"void"}
+_REFERENCE_TYPES = {"map"}
+_ALL_TYPES = _VALUE_TYPES | _REFERENCE_TYPES | {"void"}
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
-_MODULE_NAMES = {"math", "io", "String", "array"}
+_MODULE_NAMES = {"math", "io", "String", "array", "collections", "convert"}
 _ARRAY_ELEMENT_TYPES = _VALUE_TYPES
 _NOT_CONSTANT = object()
 
@@ -142,6 +143,29 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
             for element_type in sorted(_ARRAY_ELEMENT_TYPES)
         ),
     },
+    "collections": {
+        "create": (NativeSignature((), "map"),),
+        "mapNew": (NativeSignature((), "map"),),
+        "put": (NativeSignature(("map", "string", "string"), "void"),),
+        "mapPut": (NativeSignature(("map", "string", "string"), "void"),),
+        "get": (NativeSignature(("map", "string"), "string"),),
+        "mapGet": (NativeSignature(("map", "string"), "string"),),
+        "containsKey": (NativeSignature(("map", "string"), "bool"),),
+        "mapHas": (NativeSignature(("map", "string"), "bool"),),
+        "remove": (NativeSignature(("map", "string"), "bool"),),
+        "mapRemove": (NativeSignature(("map", "string"), "bool"),),
+        "size": (NativeSignature(("map",), "int"),),
+        "mapSize": (NativeSignature(("map",), "int"),),
+    },
+    "convert": {
+        "parseInt": (NativeSignature(("string",), "int"),),
+        "parseFloat": (NativeSignature(("string",), "float"),),
+        "parseBool": (NativeSignature(("string",), "bool"),),
+        "format": tuple(
+            NativeSignature((value_type,), "string")
+            for value_type in sorted(_VALUE_TYPES)
+        ),
+    },
 }
 
 
@@ -190,6 +214,7 @@ class SemanticAnalyzer:
         self.functions: dict[str, FunctionSymbol] = {}
         self.classes: dict[str, ClassSymbol] = {}
         self.imported_modules: set[str] = set()
+        self.requested_modules: set[str] = set()
         self.current_return_type: str | None = None
         self.loop_depth = 0
         self.break_depth = 0
@@ -207,6 +232,7 @@ class SemanticAnalyzer:
         self.functions = {}
         self.classes = {}
         self.imported_modules = set()
+        self.requested_modules = set()
         self.current_return_type = None
         self.loop_depth = 0
         self.break_depth = 0
@@ -218,6 +244,11 @@ class SemanticAnalyzer:
         self.next_symbol_id = 0
         self.current_class = None
         self.in_constructor = False
+        self.requested_modules = {
+            declaration.module_name
+            for declaration in program.declarations
+            if isinstance(declaration, ImportDecl)
+        }
         errors: list[SemanticError] = []
         try:
             self._declare_classes(program.declarations)
@@ -1681,7 +1712,7 @@ class SemanticAnalyzer:
         module = _MODULE_SIGNATURES.get(module_name)
         if module is None:
             self._fail("SEM004", f"unknown module {module_name!r}", member.object)
-        if module_name not in self.imported_modules:
+        if module_name != "array" and module_name not in self.imported_modules:
             self._fail(
                 "SEM004",
                 f"module {module_name!r} is not imported; add 'import "
@@ -1749,6 +1780,41 @@ class SemanticAnalyzer:
             value_type = self._expression_type(arguments[2], expected_type=element_type)
             self._require_assignable(element_type, value_type, "argument 3 to array.set", arguments[2])
             return "void"
+        if module_name == "collections" and member.name in {
+            "put",
+            "mapPut",
+            "remove",
+            "mapRemove",
+        }:
+            if arguments:
+                root_name = self._root_variable_name(arguments[0])
+                symbol = (
+                    self._find_variable(root_name)
+                    if root_name is not None
+                    else None
+                )
+                if symbol is not None and symbol.is_const:
+                    self._fail(
+                        "SEM003",
+                        f"cannot modify const map {root_name!r}",
+                        arguments[0],
+                    )
+        if module_name == "convert" and member.name == "format":
+            if len(arguments) != 1:
+                self._fail(
+                    "SEM004",
+                    f"convert.format expects 1 argument(s), got {len(arguments)}",
+                    call,
+                )
+            value_type = self._expression_type(arguments[0])
+            if value_type == "null":
+                return "string"
+            if value_type not in _VALUE_TYPES:
+                self._type_mismatch(
+                    "printable primitive value", value_type,
+                    "argument to convert.format", arguments[0]
+                )
+            return "string"
         overloads = module.get(member.name)
         if overloads is None:
             self._fail(
@@ -1783,7 +1849,8 @@ class SemanticAnalyzer:
         ]
         for signature in arity_matches:
             if all(
-                expected == actual or (expected == "string" and actual == "null")
+                expected == actual
+                or (self._is_reference_type(expected) and actual == "null")
                 for expected, actual in zip(
                     signature.parameter_types, argument_types
                 )
@@ -1924,7 +1991,7 @@ class SemanticAnalyzer:
                 )
             return
         if source == "null" and (
-            target == "string" or target in self.classes
+            target == "string" or target == "map" or target in self.classes
         ):
             return
         if (
@@ -1942,13 +2009,9 @@ class SemanticAnalyzer:
     def _common_ternary_type(self, left: str, right: str, node: Node) -> str:
         if left == right:
             return left
-        if left == "null" and (
-            right == "string" or right in self.classes or right.endswith("[]")
-        ):
+        if left == "null" and self._is_reference_type(right):
             return right
-        if right == "null" and (
-            left == "string" or left in self.classes or left.endswith("[]")
-        ):
+        if right == "null" and self._is_reference_type(left):
             return left
         if left in self.classes and right in self.classes:
             ancestors: set[str] = set()
@@ -1971,17 +2034,12 @@ class SemanticAnalyzer:
     def _same_equality_type(self, left: str, right: str) -> bool:
         if left == right and (
             left in _VALUE_TYPES | {"null"}
-            or left in self.classes
-            or left.endswith("[]")
+            or self._is_reference_type(left)
         ):
             return True
-        if left == "null" and (
-            right == "string" or right in self.classes or right.endswith("[]")
-        ):
+        if left == "null" and self._is_reference_type(right):
             return True
-        if right == "null" and (
-            left == "string" or left in self.classes or left.endswith("[]")
-        ):
+        if right == "null" and self._is_reference_type(left):
             return True
         return (
             left in self.classes
@@ -1999,9 +2057,7 @@ class SemanticAnalyzer:
     ) -> None:
         if (
             expected == actual
-            or (expected == "string" and actual == "null")
-            or (expected in self.classes and actual == "null")
-            or (expected.endswith("[]") and actual == "null")
+            or (self._is_reference_type(expected) and actual == "null")
             or (
                 expected in self.classes
                 and actual in self.classes
@@ -2028,6 +2084,15 @@ class SemanticAnalyzer:
 
     def _checked_type(self, type_ref: TypeRef, allow_void: bool) -> str:
         type_name = type_ref.name
+        if (
+            self._array_base_type(type_name) == "map"
+            and "collections" not in self.requested_modules
+        ):
+            self._fail(
+                "SEM004",
+                "module 'collections' is not imported; add 'import collections;'",
+                type_ref,
+            )
         if type_name.endswith("[]"):
             if not self._is_valid_array_value_type(type_name):
                 self._fail(
@@ -2053,7 +2118,19 @@ class SemanticAnalyzer:
 
     def _is_valid_array_value_type(self, type_name: str) -> bool:
         base_type = self._array_base_type(type_name)
-        return base_type in _VALUE_TYPES or base_type in self.classes
+        return (
+            base_type in _VALUE_TYPES
+            or base_type in _REFERENCE_TYPES
+            or base_type in self.classes
+        )
+
+    def _is_reference_type(self, type_name: str) -> bool:
+        return (
+            type_name == "string"
+            or type_name in _REFERENCE_TYPES
+            or type_name in self.classes
+            or type_name.endswith("[]")
+        )
 
     def _root_variable_name(self, expression: Expr) -> str | None:
         while isinstance(expression, (MemberExpr, IndexExpr)):

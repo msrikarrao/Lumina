@@ -56,6 +56,11 @@ class _CharArrayObject(_ArrayObject):
 
 
 @dataclass(eq=False)
+class _MapObject:
+    values: dict[str, str | None]
+
+
+@dataclass(eq=False)
 class _Object:
     class_name: str
     fields: dict[str, object]
@@ -95,6 +100,22 @@ class VirtualMachine:
             ("array", "len"): self._array_len,
             ("array", "get"): self._array_get_native,
             ("array", "set"): self._array_set_native,
+            ("collections", "create"): self._collections_create,
+            ("collections", "mapNew"): self._collections_create,
+            ("collections", "put"): self._collections_put,
+            ("collections", "mapPut"): self._collections_put,
+            ("collections", "get"): self._collections_get,
+            ("collections", "mapGet"): self._collections_get,
+            ("collections", "containsKey"): self._collections_contains_key,
+            ("collections", "mapHas"): self._collections_contains_key,
+            ("collections", "remove"): self._collections_remove,
+            ("collections", "mapRemove"): self._collections_remove,
+            ("collections", "size"): self._collections_size,
+            ("collections", "mapSize"): self._collections_size,
+            ("convert", "parseInt"): self._convert_parse_int,
+            ("convert", "parseFloat"): self._convert_parse_float,
+            ("convert", "parseBool"): self._convert_parse_bool,
+            ("convert", "format"): self._convert_format,
         }
 
     def run(self, program: BytecodeProgram) -> object:
@@ -904,6 +925,178 @@ class VirtualMachine:
         self._array_set(frame, instruction, arguments[0], arguments[1], arguments[2])
         return None
 
+    def _collections_create(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return _MapObject({})
+
+    def _collections_put(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collections.put", frame, instruction
+        )
+        key = self._expect_map_key(
+            arguments[1], "collections.put", frame, instruction
+        )
+        value = arguments[2]
+        if value is not None and not isinstance(value, str):
+            self._raise_runtime_error(
+                frame, instruction, "collections.put expects a string value"
+            )
+        collection.values[key] = value
+        return None
+
+    def _collections_get(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collections.get", frame, instruction
+        )
+        key = self._expect_map_key(
+            arguments[1], "collections.get", frame, instruction
+        )
+        if key not in collection.values:
+            self._raise_runtime_error(
+                frame, instruction, f"collections.get has no value for key {key!r}"
+            )
+        return collection.values[key]
+
+    def _collections_contains_key(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collections.containsKey", frame, instruction
+        )
+        key = self._expect_map_key(
+            arguments[1], "collections.containsKey", frame, instruction
+        )
+        return key in collection.values
+
+    def _collections_remove(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collections.remove", frame, instruction
+        )
+        key = self._expect_map_key(
+            arguments[1], "collections.remove", frame, instruction
+        )
+        if key not in collection.values:
+            return False
+        del collection.values[key]
+        return True
+
+    def _collections_size(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collections.size", frame, instruction
+        )
+        return self._checked_int(frame, instruction, len(collection.values))
+
+    def _convert_parse_int(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convert.parseInt", frame, instruction
+        )
+        try:
+            parsed = int(value, 10)
+        except ValueError:
+            self._raise_runtime_error(
+                frame, instruction, f"convert.parseInt cannot convert {value!r}"
+            )
+        return self._checked_int(frame, instruction, parsed)
+
+    def _convert_parse_float(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convert.parseFloat", frame, instruction
+        )
+        try:
+            parsed = float(value)
+        except ValueError:
+            self._raise_runtime_error(
+                frame, instruction, f"convert.parseFloat cannot convert {value!r}"
+            )
+        if not mathlib.isfinite(parsed):
+            self._raise_runtime_error(
+                frame, instruction, f"convert.parseFloat cannot convert {value!r}"
+            )
+        return parsed
+
+    def _convert_parse_bool(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convert.parseBool", frame, instruction
+        )
+        normalized = value.strip().lower()
+        if normalized not in {"true", "false"}:
+            self._raise_runtime_error(
+                frame, instruction, f"convert.parseBool cannot convert {value!r}"
+            )
+        return normalized == "true"
+
+    def _convert_format(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        if arguments[0] is None:
+            self._raise_runtime_error(
+                frame, instruction, "convert.format cannot format null"
+            )
+        return self._display_value(arguments[0])
+
+    def _expect_map(
+        self,
+        value: object,
+        name: str,
+        frame: _Frame,
+        instruction: Instruction,
+    ) -> _MapObject:
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} cannot use null map")
+        if not isinstance(value, _MapObject):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a map")
+        return value
+
+    def _expect_map_key(
+        self,
+        value: object,
+        name: str,
+        frame: _Frame,
+        instruction: Instruction,
+    ) -> str:
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} cannot use null key")
+        if not isinstance(value, str):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a string key")
+        return value
+
+    def _expect_conversion_string(
+        self,
+        arguments: list[object],
+        name: str,
+        frame: _Frame,
+        instruction: Instruction,
+    ) -> str:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        value = arguments[0]
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} cannot convert null")
+        if not isinstance(value, str):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a string")
+        return value
+
     def _expect_native_count(
         self,
         arguments: list[object],
@@ -1035,6 +1228,10 @@ class VirtualMachine:
         value: object,
         target_type: str,
     ) -> object:
+        if target_type == "map" and (
+            value is None or isinstance(value, _MapObject)
+        ):
+            return value
         if self.program is not None and target_type in self.program.class_fields:
             if value is None:
                 self._raise_runtime_error(
@@ -1147,6 +1344,11 @@ class VirtualMachine:
             return "[" + ", ".join(
                 f"'{item}'" for item in value.values
             ) + "]"
+        if isinstance(value, _MapObject):
+            return "{" + ", ".join(
+                f"{key!r}: {self._display_value(item)}"
+                for key, item in value.values.items()
+            ) + "}"
         if isinstance(value, _ArrayObject):
             return "[" + ", ".join(
                 self._display_value(item) for item in value.values
@@ -1162,6 +1364,8 @@ class VirtualMachine:
     def _default_field_value(self, type_name: str) -> object:
         if type_name.endswith("[]"):
             return None
+        if type_name == "map":
+            return None
         if self.program is not None and type_name in self.program.class_fields:
             return None
         return {
@@ -1173,7 +1377,7 @@ class VirtualMachine:
         }.get(type_name, _UNINITIALIZED)
 
     def _default_array_value(self, element_type: str) -> object:
-        if element_type == "string" or (
+        if element_type in {"string", "map"} or (
             self.program is not None
             and element_type in self.program.class_fields
         ):

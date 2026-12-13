@@ -1,0 +1,101 @@
+import String;
+import collections;
+import convert;
+import math;
+
+class MetricTracker {
+    private string label;
+    public int count;
+    public int cap;
+
+    public MetricTracker(string label, int count, int cap) {
+        this.label = label;
+        this.count = math.max(count, 0);
+        this.cap = math.max(cap, 10);
+    }
+
+    public fn applyStep(int mode, int step) -> void {
+        const int mag = math.abs(step);
+        switch (mode) {
+            case 1:
+                count = math.min(count + mag, cap);
+                break;
+            case 2:
+                count = math.max(count - mag, 0);
+                break;
+            default:
+                count = count + 1;
+                break;
+        }
+    }
+
+    public fn statusLine() -> string {
+        const string state = count >= cap ? "SATURATED" : "ACTIVE";
+        const string p1 = String.concat(label, " [");
+        const string p2 = String.concat(p1, state);
+        const string p3 = String.concat(p2, "] = ");
+        return String.concat(p3, String.toString(count));
+    }
+}
+
+class WeightedTracker extends MetricTracker {
+    private int weight;
+
+    public WeightedTracker(string label, int count, int cap, int weight) {
+        super(label, count, cap);
+        this.weight = math.max(weight, 1);
+    }
+
+    public fn weightedScore() -> int {
+        return count * weight;
+    }
+
+    public fn fullReport() -> string {
+        const string head = statusLine();
+        const string tail = String.concat(" (score=", String.toString(weightedScore()));
+        return String.concat(head, String.concat(tail, ")"));
+    }
+}
+
+fn main() -> void {
+    string[] rawSteps = new string[2];
+    array.set(rawSteps, 0, "15");
+    array.set(rawSteps, 1, "25");
+
+    const int parsedA = convert.parseInt(array.get(rawSteps, 0));
+    const int parsedB = convert.parseInt(array.get(rawSteps, 1));
+    const bool flagEnabled = convert.parseBool("true");
+
+    map configMap = collections.mapNew();
+    collections.mapPut(configMap, "mode", "1");
+    collections.mapPut(configMap, "weight", "2");
+
+    const int mode = collections.mapHas(configMap, "mode")
+        ? convert.parseInt(collections.mapGet(configMap, "mode"))
+        : 0;
+    const int weight = convert.parseInt(collections.mapGet(configMap, "weight"));
+
+    const WeightedTracker tracker = new WeightedTracker("INGEST", 20, 100, weight);
+    tracker.applyStep(mode, parsedA + parsedB);
+
+    print("Tracker -> ");
+    println(tracker.fullReport());
+
+    print("Map size -> ");
+    println(String.toString(collections.mapSize(configMap)));
+
+    print("Flag -> ");
+    println(String.toString(flagEnabled));
+
+    collections.mapRemove(configMap, "mode");
+    print("Has mode after remove -> ");
+    println(String.toString(collections.mapHas(configMap, "mode")));
+
+    MetricTracker fallback = null;
+    if (fallback == null) {
+        println("Fallback tracker is null");
+    }
+
+    WeightedTracker scratch = new WeightedTracker("TEMP", 5, 50, 1);
+    del scratch;
+}

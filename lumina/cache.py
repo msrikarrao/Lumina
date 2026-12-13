@@ -14,8 +14,8 @@ from lumina.lexer import Lexer
 from lumina.parser import Parser
 
 _CACHE_FORMAT = "lumina-bytecode"
-_CACHE_VERSION = 1
-_BUILTIN_MODULES = {"String", "array", "io", "math"}
+_CACHE_VERSION = 2
+_BUILTIN_MODULES = {"String", "array", "collections", "convert", "io", "math"}
 
 
 def cache_path(source_path: Path) -> Path:

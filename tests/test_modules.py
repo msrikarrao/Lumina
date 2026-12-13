@@ -216,19 +216,8 @@ class ModuleTests(unittest.TestCase):
                     compile_program(parse(source))
                 self.assertIn(expected, str(raised.exception))
 
-    def test_array_module_requires_an_explicit_import(self) -> None:
+    def test_array_module_helpers_do_not_require_an_import(self) -> None:
         source = """
-        fn main() -> void {
-            int[] values = [1, 2];
-            array.set(values, 1, array.get(values, 0) + 4);
-            println(array.len(values), values);
-        }
-        """
-        with self.assertRaisesRegex(SemanticError, "module 'array' is not imported"):
-            compile_program(parse(source))
-
-        source = """
-        import array;
         fn main() -> void {
             int[] values = [1, 2];
             array.set(values, 1, array.get(values, 0) + 4);
@@ -236,6 +225,129 @@ class ModuleTests(unittest.TestCase):
         }
         """
         self.assertEqual(execute(source), "2 [1, 5]\n")
+
+        self.assertEqual(execute("import array; " + source), "2 [1, 5]\n")
+
+    def test_collections_and_convert_modules(self) -> None:
+        source = """
+        import collections;
+        import convert;
+        fn main() -> void {
+            map values = collections.create();
+            collections.put(values, "answer", "42");
+            print("answer:");
+            println(convert.format(convert.parseInt(collections.get(values, "answer"))),
+                    collections.containsKey(values, "answer"),
+                    collections.size(values));
+            println(collections.remove(values, "answer"), collections.size(values));
+            del values;
+            map values = collections.create();
+            println(collections.size(values));
+        }
+        """
+        self.assertEqual(execute(source), "answer:42 true 1\ntrue 0\n0\n")
+
+    def test_collections_map_prefixed_helpers(self) -> None:
+        source = """
+        import collections;
+        fn main() -> void {
+            map values = collections.mapNew();
+            collections.mapPut(values, "answer", "42");
+            println(collections.mapHas(values, "answer"),
+                    collections.mapGet(values, "answer"),
+                    collections.mapSize(values));
+            println(collections.mapRemove(values, "answer"),
+                    collections.mapHas(values, "answer"));
+        }
+        """
+        self.assertEqual(execute(source), "true 42 1\ntrue false\n")
+
+    def test_collections_and_convert_require_imports_and_static_types(self) -> None:
+        cases = (
+            (
+                'fn main() -> void { map value = collections.create(); }',
+                "module 'collections' is not imported",
+            ),
+            (
+                "fn main() -> void { map value = null; }",
+                "module 'collections' is not imported",
+            ),
+            (
+                'import collections; fn main() -> void { '
+                'const map value = collections.create(); '
+                'collections.put(value, "key", "value"); }',
+                "cannot modify const map 'value'",
+            ),
+            (
+                'import collections; fn main() -> void { '
+                'const map value = collections.mapNew(); '
+                'collections.mapPut(value, "key", "value"); }',
+                "cannot modify const map 'value'",
+            ),
+            (
+                "fn main() -> void { map value = null; del value; "
+                "const map fixed = collections.create(); del fixed; }",
+                "module 'collections' is not imported",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(SemanticError, expected):
+                    compile_program(parse(source))
+        with self.assertRaisesRegex(SemanticError, "cannot delete const variable 'fixed'"):
+            compile_program(
+                parse(
+                    "import collections; fn main() -> void { "
+                    "const map fixed = collections.create(); del fixed; }"
+                )
+            )
+        with self.assertRaisesRegex(SemanticError, "module 'convert' is not imported"):
+            compile_program(
+                parse('fn main() -> void { println(convert.parseInt("1")); }')
+            )
+        with self.assertRaises(SemanticError):
+            compile_program(
+                parse(
+                    'import collections; fn main() -> void { '
+                    'map values = collections.create(); '
+                    'collections.put(values, 1, "value"); }'
+                )
+            )
+
+    def test_collections_and_convert_runtime_errors(self) -> None:
+        cases = (
+            (
+                'import collections; fn main() -> void { '
+                'map values = collections.create(); '
+                'println(collections.get(values, "missing")); }',
+                "collections.get has no value for key 'missing'",
+            ),
+            (
+                'import collections; fn main() -> void { '
+                'map values = null; println(collections.size(values)); }',
+                "collections.size cannot use null map",
+            ),
+            (
+                'import convert; fn main() -> void { println(convert.parseInt("bad")); }',
+                "convert.parseInt cannot convert 'bad'",
+            ),
+            (
+                "import convert; fn main() -> void { println(convert.parseBool(null)); }",
+                "convert.parseBool cannot convert null",
+            ),
+            (
+                "import convert; fn main() -> void { println(convert.format(null)); }",
+                "convert.format cannot format null",
+            ),
+            (
+                'import convert; fn main() -> void { println(convert.parseFloat("NaN")); }',
+                "convert.parseFloat cannot convert 'NaN'",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(LuminaRuntimeError, expected):
+                    execute(source)
 
     def test_conversion_and_math_domain_failures_are_runtime_errors(self) -> None:
         cases = (
