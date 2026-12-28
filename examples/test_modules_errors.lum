@@ -1,0 +1,30 @@
+import regex;
+import timedate;
+
+fn main() -> void {
+    println("=== Testing runtime error handling ===");
+    
+    println("Valid regex test:");
+    bool result = regex.test("[0-9]+", "abc123");
+    println("Result:", result);
+    
+    println();
+    println("Valid date operations:");
+    string date1 = "2024-06-15";
+    int year = timedate.year(date1);
+    println("Year of", date1, "is", year);
+    
+    println();
+    println("Testing const bindings with modules:");
+    const string constPattern = "[a-z]+";
+    const string constText = "hello";
+    bool matches = regex.test(constPattern, constText);
+    println("Pattern", constPattern, "matches", constText, ":", matches);
+    
+    const int constYear = 2024;
+    bool leap = timedate.isLeapYear(constYear);
+    println("Year", constYear, "is leap year:", leap);
+    
+    println();
+    println("All valid operations completed!");
+}

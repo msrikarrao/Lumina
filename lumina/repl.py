@@ -7,7 +7,7 @@ from typing import TextIO
 from lumina.ast import FunctionDecl, ImportDecl, Program, TopLevel
 from lumina.bytecode import BytecodeProgram, CodeChunk, compile_program
 from lumina.diagnostics import format_diagnostic
-from lumina.lexer import LexError, LexErrors, Lexer, TokenType
+from lumina.lexer import LexError, LexErrors, Lexer, Token, TokenType
 from lumina.parser import ParseError, ParseErrors, Parser
 from lumina.semantic import SemanticError, SemanticErrors
 from lumina.vm import LuminaRuntimeError, VirtualMachine
@@ -63,12 +63,19 @@ class ReplSession:
             else 0
         )
         self.vm.install_program(bytecode, preserve_globals=self.bytecode is not None)
+        if helper_name is not None:
+            try:
+                result = self.vm.execute_function(helper_name)
+            except Exception:
+                self.vm.program = self.bytecode
+                raise
+            self.imports = candidate_imports
+            self.declarations = candidate_declarations
+            self.bytecode = bytecode
+            return result
         self.imports = candidate_imports
         self.declarations = candidate_declarations
         self.bytecode = bytecode
-
-        if helper_name is not None:
-            return self.vm.execute_function(helper_name)
         initializer = bytecode.initializer
         if initializer_prefix >= len(initializer.instructions):
             return None
@@ -81,14 +88,32 @@ class ReplSession:
         return self.vm.execute_chunk(delta)
 
     def _parse_submission(self, source: str) -> tuple[Program, bool]:
+        tokens = Lexer(source).scan_tokens()
         try:
-            return Parser(Lexer(source).scan_tokens()).parse(), True
+            return Parser(tokens).parse(), True
         except (ParseError, ParseErrors):
+            if tokens and tokens[0].type in {
+                TokenType.IMPORT,
+                TokenType.FN,
+                TokenType.CLASS,
+            }:
+                raise
             return Program([], line=1, column=1), False
 
     def _parse_helper(self, source: str, name: str) -> FunctionDecl:
-        wrapper = f"fn {name}() -> void {{ {source} }}"
-        program = Parser(Lexer(wrapper).scan_tokens()).parse()
+        source_tokens = Lexer(source).scan_tokens()
+        header_tokens = Lexer(f"fn {name}() -> void {{").scan_tokens()[:-1]
+        eof = source_tokens[-1]
+        closing_brace = Token(
+            TokenType.RIGHT_BRACE,
+            "}",
+            None,
+            eof.line,
+            eof.column,
+            eof.line,
+            eof.column,
+        )
+        program = Parser([*header_tokens, *source_tokens[:-1], closing_brace, eof]).parse()
         declaration = program.declarations[0]
         if not isinstance(declaration, FunctionDecl):
             raise ValueError("invalid REPL submission")
@@ -171,8 +196,11 @@ def _needs_more_input(source: str) -> bool:
     return depth > 0
 
 
-def _eof_token(source: str):
-    return Lexer(source).scan_tokens()[-1]
+def _eof_token(source: str) -> Token:
+    lines = source.split("\n")
+    line = len(lines)
+    column = len(lines[-1]) + 1
+    return Token(TokenType.EOF, "", None, line, column, line, column)
 
 
 def _report_repl_error(stream: TextIO, source: str, error: object) -> None:

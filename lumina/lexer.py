@@ -31,6 +31,8 @@ class TokenType(Enum):
     SWITCH = auto()
     CASE = auto()
     DEFAULT = auto()
+    TRY = auto()
+    CATCH = auto()
     BREAK = auto()
     CONTINUE = auto()
     RETURN = auto()
@@ -100,6 +102,8 @@ KEYWORDS: dict[str, TokenType] = {
     "switch": TokenType.SWITCH,
     "case": TokenType.CASE,
     "default": TokenType.DEFAULT,
+    "try": TokenType.TRY,
+    "catch": TokenType.CATCH,
     "break": TokenType.BREAK,
     "continue": TokenType.CONTINUE,
     "return": TokenType.RETURN,
@@ -311,7 +315,13 @@ class Lexer:
             if self._advance() == "\n":
                 self.line += 1
                 self.column = 1
-        raise LexError("unterminated block comment", self.start_line, self.start_column)
+        raise LexError(
+            "unterminated block comment",
+            self.start_line,
+            self.start_column,
+            self.start_line,
+            self.start_column + 2,
+        )
 
     def _string(self, quote: str, token_type: TokenType) -> None:
         chars: list[str] = []
@@ -328,7 +338,11 @@ class Lexer:
             char = self._advance()
             if char == "\n":
                 raise LexError(
-                    "newline in string literal", self.start_line, self.start_column
+                    "newline in string literal",
+                    self.start_line,
+                    self.start_column,
+                    self.line,
+                    max(self.start_column + 1, self.column - 1),
                 )
             if char == "\\":
                 if self._is_at_end():
@@ -339,13 +353,19 @@ class Lexer:
                         f"invalid escape sequence \\{escaped}",
                         self.line,
                         self.column - 2,
+                        self.line,
+                        self.column,
                     )
                 chars.append(escapes[escaped])
             else:
                 chars.append(char)
         if self._is_at_end():
             raise LexError(
-                "unterminated string literal", self.start_line, self.start_column
+                "unterminated string literal",
+                self.start_line,
+                self.start_column,
+                self.line,
+                self.column,
             )
         self._advance()
         value = "".join(chars)
@@ -354,6 +374,8 @@ class Lexer:
                 "char literal must contain exactly one character",
                 self.start_line,
                 self.start_column,
+                self.line,
+                self.column,
             )
         self._add_token(token_type, value)
 
@@ -375,6 +397,8 @@ class Lexer:
                     "malformed exponent in numeric literal",
                     self.start_line,
                     self.start_column,
+                    self.line,
+                    self.column,
                 )
             is_float = True
             while self._peek().isdigit():
@@ -384,6 +408,8 @@ class Lexer:
                 "invalid suffix in numeric literal",
                 self.start_line,
                 self.start_column,
+                self.line,
+                self.column,
             )
         text = self.source[self.start : self.current]
         value: int | float = float(text) if is_float else int(text)

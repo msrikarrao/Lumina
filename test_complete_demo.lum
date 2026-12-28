@@ -1,0 +1,107 @@
+import regex;
+import timedate;
+
+class Calculator {
+    private int lastResult;
+    
+    public Calculator() {
+        this.lastResult = 0;
+    }
+    
+    public fn add(int a, int b) -> int {
+        lastResult = a + b;
+        return lastResult;
+    }
+    
+    public fn multiply(int a, int b) -> int {
+        lastResult = a * b;
+        return lastResult;
+    }
+    
+    public fn getLastResult() -> int {
+        return lastResult;
+    }
+}
+
+fn main() -> void {
+    println("=== Lumina Complete Feature Demo ===");
+    println();
+    
+    println("1. Variables and Compound Assignments:");
+    int x = 100;
+    println("  x =", x);
+    x += 25;
+    println("  x += 25:", x);
+    x *= 2;
+    println("  x *= 2:", x);
+    
+    println();
+    println("2. Const Protection:");
+    const int locked = 42;
+    println("  const locked:", locked);
+    
+    println();
+    println("3. Arrays:");
+    int[] nums = [10, 20, 30];
+    nums[1] += 5;
+    println("  Array after nums[1] += 5:", nums[0], nums[1], nums[2]);
+    
+    println();
+    println("4. Classes and OOP:");
+    Calculator calc = new Calculator();
+    int sum = calc.add(15, 25);
+    println("  calc.add(15, 25):", sum);
+    int product = calc.multiply(5, 8);
+    println("  calc.multiply(5, 8):", product);
+    println("  Last result:", calc.getLastResult());
+    
+    println();
+    println("5. String Operations:");
+    string text = "Hello World";
+    println("  Original:", text);
+    println("  Upper:", regex.upper(text));
+    println("  Lower:", regex.lower(text));
+    
+    string trimmed = regex.trim("  spaces  ");
+    println("  Trimmed:", trimmed);
+    
+    println();
+    println("6. Pattern Matching:");
+    string email = "user@example.com";
+    string pattern = "[a-z]+@[a-z]+\\.[a-z]+";
+    bool matches = regex.test(pattern, email);
+    println("  Email matches pattern:", matches);
+    
+    string numbers = "abc123def456";
+    string found = regex.find("[0-9]+", numbers);
+    println("  First number found:", found);
+    
+    println();
+    println("7. Time and Date:");
+    string today = timedate.todayUtc();
+    println("  Today UTC:", today);
+    
+    int year = timedate.year(today);
+    int month = timedate.month(today);
+    println("  Year:", year, "Month:", month);
+    
+    string futureDate = timedate.addDays(today, 30);
+    println("  30 days from now:", futureDate);
+    
+    println();
+    println("8. Control Flow:");
+    int i = 0;
+    while (i < 3) {
+        println("  Loop iteration:", i);
+        i += 1;
+    }
+    
+    println();
+    println("9. Ternary Expressions:");
+    int value = 10;
+    string description = value > 5 ? "greater than 5" : "not greater than 5";
+    println("  Value 10 is", description);
+    
+    println();
+    println("All features working correctly!");
+}

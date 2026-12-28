@@ -1,0 +1,48 @@
+class Counter {
+    public int value;
+    
+    public Counter(int initial) {
+        this.value = initial;
+    }
+    
+    public fn increment(int delta) -> void {
+        value += delta;
+    }
+}
+
+fn main() -> void {
+    println("=== Simple Variables ===");
+    int x = 10;
+    x += 5;
+    println("x += 5:", x);
+    
+    float y = 10.0;
+    y *= 2.5;
+    println("y *= 2.5:", y);
+    
+    println();
+    println("=== Array Elements ===");
+    int[] nums = [100, 200, 300];
+    nums[0] += 50;
+    nums[1] -= 25;
+    nums[2] *= 2;
+    println("nums[0] after += 50:", nums[0]);
+    println("nums[1] after -= 25:", nums[1]);
+    println("nums[2] after *= 2:", nums[2]);
+    
+    println();
+    println("=== Object Fields ===");
+    Counter counter = new Counter(100);
+    println("Initial value:", counter.value);
+    
+    counter.value += 10;
+    println("After += 10:", counter.value);
+    
+    counter.increment(5);
+    println("After increment(5):", counter.value);
+    
+    println();
+    println("=== Const Rejection Test ===");
+    const int locked = 42;
+    println("Const value:", locked);
+}

@@ -130,6 +130,15 @@ class SwitchStmt(Node):
 
 
 @dataclass(frozen=True)
+class TryStmt(Node):
+    try_block: BlockStmt
+    error_type: TypeRef
+    error_name: str
+    catch_block: BlockStmt
+    error_is_const: bool = False
+
+
+@dataclass(frozen=True)
 class BreakStmt(Node):
     pass
 
@@ -283,6 +292,7 @@ Stmt: TypeAlias = (
     | WhileStmt
     | ForStmt
     | SwitchStmt
+    | TryStmt
     | BreakStmt
     | ContinueStmt
     | ReturnStmt

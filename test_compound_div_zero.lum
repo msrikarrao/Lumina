@@ -1,0 +1,6 @@
+fn main() -> void {
+    int x = 100;
+    println("x before /= 0:", x);
+    x /= 0;
+    println("x after /= 0:", x);
+}

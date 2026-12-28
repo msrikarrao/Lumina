@@ -1,0 +1,24 @@
+import collections;
+import collectionsmap;
+
+fn main() -> void {
+    println("1. Create");
+    map data = collectionsmap.create();
+    
+    println("2. Set");
+    collectionsmap.set(data, "name", "Alice");
+    
+    println("3. Get");
+    string val = collectionsmap.get(data, "name");
+    println("Value:", val);
+    
+    println("4. Has");
+    bool has = collectionsmap.has(data, "name");
+    println("Has name:", has);
+    
+    println("5. Size");
+    int size = collectionsmap.size(data);
+    println("Size:", size);
+    
+    println("Done");
+}

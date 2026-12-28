@@ -1,0 +1,5 @@
+fn main() -> void {
+    const int[] nums = [10, 20, 30];
+    nums[0] += 5;
+    println("Value:", nums[0]);
+}

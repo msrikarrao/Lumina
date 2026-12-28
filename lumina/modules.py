@@ -8,7 +8,24 @@ from lumina.lexer import Lexer
 from lumina.parser import Parser
 from lumina.semantic import SemanticError
 
-_BUILTIN_MODULES = {"String", "array", "collections", "convert", "io", "math"}
+_BUILTIN_MODULES = {
+    "String",
+    "array",
+    "collections",
+    "collectionsmap",
+    "convert",
+    "convertparse",
+    "date",
+    "fs",
+    "io",
+    "json",
+    "math",
+    "path",
+    "regex",
+    "text",
+    "time",
+    "timedate",
+}
 
 
 class _Module:
@@ -234,9 +251,15 @@ class _ModuleLoader:
         return rewritten
 
     def _rewrite_function(
-        self, function: ast.FunctionDecl, name: str, module: _Module
+        self,
+        function: ast.FunctionDecl,
+        name: str,
+        module: _Module,
+        extraShadowed: set[str] | None = None,
     ) -> ast.FunctionDecl:
         shadowed = {parameter.name for parameter in function.parameters}
+        if extraShadowed:
+            shadowed.update(extraShadowed)
         return replace(
             function,
             name=name,
@@ -263,10 +286,47 @@ class _ModuleLoader:
             ),
         )
 
+    def _classMemberNames(
+        self, declaration: ast.ClassDecl, module: _Module
+    ) -> set[str]:
+        names: set[str] = set()
+        current: tuple[ast.ClassDecl, _Module] | None = (declaration, module)
+        visited: set[tuple[Path, str]] = set()
+        while current is not None:
+            cls, owner = current
+            key = (owner.path, cls.name)
+            if key in visited:
+                break
+            visited.add(key)
+            names.update(field.name for field in cls.fields)
+            names.update(method.function.name for method in cls.methods)
+            current = self._findSuperclass(cls, owner)
+        return names
+
+    def _findSuperclass(
+        self, cls: ast.ClassDecl, owner: _Module
+    ) -> tuple[ast.ClassDecl, _Module] | None:
+        if cls.superclass is None:
+            return None
+        targetModule = owner
+        targetName = cls.superclass
+        if "." in targetName:
+            alias, member = targetName.split(".", 1)
+            imported = owner.dependencies.get(alias)
+            if imported is None:
+                return None
+            targetModule = imported
+            targetName = member
+        symbol = targetModule.symbol_kinds.get(targetName)
+        if isinstance(symbol, ast.ClassDecl):
+            return symbol, targetModule
+        return None
+
     def _rewrite_class(
         self, declaration: ast.ClassDecl, module: _Module
     ) -> ast.ClassDecl:
         class_name = module.symbols[declaration.name]
+        memberNames = self._classMemberNames(declaration, module)
         fields = [
             replace(
                 item,
@@ -280,7 +340,7 @@ class _ModuleLoader:
             replace(
                 item,
                 function=self._rewrite_function(
-                    item.function, item.function.name, module
+                    item.function, item.function.name, module, memberNames
                 ),
             )
             for item in declaration.methods
@@ -289,7 +349,7 @@ class _ModuleLoader:
         if constructor is not None:
             shadowed = {
                 parameter.name for parameter in constructor.parameters
-            }
+            } | memberNames
             constructor = replace(
                 constructor,
                 name=class_name,
@@ -456,8 +516,7 @@ class _ModuleLoader:
                 ),
             )
         if isinstance(node, ast.VarDecl):
-            shadowed.add(node.name)
-            return replace(
+            rewritten = replace(
                 node,
                 type_ref=self._rewrite_type(
                     node.type_ref, self._active_module(symbols), dependencies
@@ -466,6 +525,8 @@ class _ModuleLoader:
                     node.initializer, symbols, dependencies, shadowed
                 ),
             )
+            shadowed.add(node.name)
+            return rewritten
         if isinstance(node, ast.VarDeclGroup):
             return replace(
                 node,
@@ -528,6 +589,21 @@ class _ModuleLoader:
                 ),
                 body=self._rewrite_node(
                     node.body, symbols, dependencies, loop_shadowed.copy()
+                ),
+            )
+        if isinstance(node, ast.TryStmt):
+            catchShadowed = shadowed.copy()
+            catchShadowed.add(node.error_name)
+            return replace(
+                node,
+                try_block=self._rewrite_node(
+                    node.try_block, symbols, dependencies, shadowed.copy()
+                ),
+                error_type=self._rewrite_type(
+                    node.error_type, self._active_module(symbols), dependencies
+                ),
+                catch_block=self._rewrite_node(
+                    node.catch_block, symbols, dependencies, catchShadowed
                 ),
             )
         if isinstance(node, ast.SwitchCase):

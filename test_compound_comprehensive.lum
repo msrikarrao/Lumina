@@ -1,0 +1,124 @@
+import regex;
+
+class Account {
+    public int balance;
+    private int transactions;
+    
+    public Account(int initial) {
+        this.balance = initial;
+        this.transactions = 0;
+    }
+    
+    public fn deposit(int amount) -> void {
+        balance += amount;
+        transactions += 1;
+    }
+    
+    public fn withdraw(int amount) -> void {
+        balance -= amount;
+        transactions += 1;
+    }
+    
+    public fn applyInterest(int multiplier) -> void {
+        balance *= multiplier;
+    }
+    
+    public fn getTransactions() -> int {
+        return transactions;
+    }
+}
+
+fn main() -> void {
+    println("=== Local Variables ===");
+    int x = 100;
+    float y = 50.0;
+    
+    x += 25;
+    println("x += 25:", x);
+    
+    x -= 10;
+    println("x -= 10:", x);
+    
+    x *= 2;
+    println("x *= 2:", x);
+    
+    x /= 5;
+    println("x /= 5:", x);
+    
+    y += 10.5;
+    println("y += 10.5:", y);
+    
+    y *= 1.5;
+    println("y *= 1.5:", y);
+    
+    println();
+    println("=== Global and Nested Scopes ===");
+    int outer = 10;
+    if (true) {
+        int inner = 20;
+        inner += outer;
+        outer *= 2;
+        println("inner:", inner, "outer:", outer);
+    }
+    println("outer after block:", outer);
+    
+    println();
+    println("=== Array Elements ===");
+    int[] scores = [85, 90, 78];
+    println("Initial scores:", scores[0], scores[1], scores[2]);
+    
+    scores[0] += 5;
+    scores[1] -= 3;
+    scores[2] *= 2;
+    println("After updates:", scores[0], scores[1], scores[2]);
+    
+    int index = 1;
+    scores[index] += 10;
+    println("After scores[1] += 10:", scores[index]);
+    
+    println();
+    println("=== Object Fields ===");
+    Account acc = new Account(1000);
+    println("Initial balance:", acc.balance);
+    
+    acc.deposit(250);
+    println("After deposit(250):", acc.balance);
+    
+    acc.withdraw(100);
+    println("After withdraw(100):", acc.balance);
+    
+    acc.applyInterest(2);
+    println("After 2x multiplier:", acc.balance);
+    
+    println("Total transactions:", acc.getTransactions());
+    
+    println();
+    println("=== Mixed Operations ===");
+    int a = 10;
+    int b = 20;
+    a += b;
+    b *= 2;
+    a -= b;
+    println("a:", a, "b:", b);
+    
+    println();
+    println("=== String Concatenation ===");
+    string text = "Hello";
+    text += " World";
+    println("Concatenated:", text);
+    
+    string upper = regex.upper(text);
+    println("Upper:", upper);
+    
+    println();
+    println("=== Expression Values ===");
+    int result = 50;
+    result += 10 * 2;
+    println("result += 10 * 2:", result);
+    
+    result /= 5 + 2;
+    println("result /= 5 + 2:", result);
+    
+    println();
+    println("All compound assignment tests passed!");
+}

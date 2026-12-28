@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import calendar as calendarlib
+import datetime as datetimelib
+import json as jsonlib
 import math as mathlib
+import posixpath
+import re as relib
 import sys
+import time as timelib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TextIO
@@ -112,10 +118,112 @@ class VirtualMachine:
             ("collections", "mapRemove"): self._collections_remove,
             ("collections", "size"): self._collections_size,
             ("collections", "mapSize"): self._collections_size,
+            ("collectionsmap", "create"): self._collections_create,
+            ("collectionsmap", "new"): self._collections_create,
+            ("collectionsmap", "set"): self._collections_put,
+            ("collectionsmap", "get"): self._collections_get,
+            ("collectionsmap", "has"): self._collections_contains_key,
+            ("collectionsmap", "remove"): self._collections_remove,
+            ("collectionsmap", "clear"): self._collectionsmap_clear,
+            ("collectionsmap", "size"): self._collections_size,
+            ("collectionsmap", "keys"): self._collectionsmap_keys,
+            ("collectionsmap", "values"): self._collectionsmap_values,
+            ("collectionsmap", "isEmpty"): self._collectionsmap_is_empty,
             ("convert", "parseInt"): self._convert_parse_int,
             ("convert", "parseFloat"): self._convert_parse_float,
             ("convert", "parseBool"): self._convert_parse_bool,
             ("convert", "format"): self._convert_format,
+            ("convertparse", "toInt"): self._convert_parse_int,
+            ("convertparse", "toFloat"): self._convert_parse_float,
+            ("convertparse", "toBool"): self._convert_parse_bool,
+            ("convertparse", "toChar"): self._convertparse_to_char,
+            ("convertparse", "toString"): self._convert_format,
+            ("convertparse", "isInt"): self._convertparse_is_int,
+            ("convertparse", "isFloat"): self._convertparse_is_float,
+            ("convertparse", "isBool"): self._convertparse_is_bool,
+            ("path", "join"): self._pathJoin,
+            ("path", "normalize"): self._pathNormalize,
+            ("path", "base"): self._pathBase,
+            ("path", "dir"): self._pathDir,
+            ("path", "ext"): self._pathExt,
+            ("path", "hasExt"): self._pathHasExt,
+            ("fs", "exists"): self._fsExists,
+            ("fs", "isFile"): self._fsIsFile,
+            ("fs", "isDir"): self._fsIsDir,
+            ("fs", "readText"): self._fsReadText,
+            ("fs", "writeText"): self._fsWriteText,
+            ("fs", "listDir"): self._fsListDir,
+            ("fs", "mkdir"): self._fsMkdir,
+            ("fs", "remove"): self._fsRemove,
+            ("json", "stringify"): self._jsonStringify,
+            ("json", "isValid"): self._jsonIsValid,
+            ("json", "parseString"): self._jsonParseString,
+            ("json", "parseInt"): self._jsonParseInt,
+            ("json", "parseFloat"): self._jsonParseFloat,
+            ("json", "parseBool"): self._jsonParseBool,
+            ("json", "parseStringArray"): self._jsonParseStringArray,
+            ("json", "parseIntArray"): self._jsonParseIntArray,
+            ("json", "parseMap"): self._jsonParseMap,
+            ("regex", "test"): self._regexTest,
+            ("regex", "match"): self._regexMatch,
+            ("regex", "find"): self._regexFind,
+            ("regex", "findAll"): self._regexFindAll,
+            ("regex", "replace"): self._regexReplace,
+            ("regex", "split"): self._regexSplit,
+            ("regex", "trim"): self._textTrim,
+            ("regex", "trimStart"): self._textTrimStart,
+            ("regex", "trimEnd"): self._textTrimEnd,
+            ("regex", "upper"): self._textUpper,
+            ("regex", "lower"): self._textLower,
+            ("regex", "startsWith"): self._textStartsWith,
+            ("regex", "endsWith"): self._textEndsWith,
+            ("regex", "contains"): self._textContains,
+            ("regex", "literalReplace"): self._textReplace,
+            ("regex", "literalSplit"): self._textSplit,
+            ("regex", "join"): self._textJoin,
+            ("regex", "repeat"): self._textRepeat,
+            ("text", "trim"): self._textTrim,
+            ("text", "trimStart"): self._textTrimStart,
+            ("text", "trimEnd"): self._textTrimEnd,
+            ("text", "upper"): self._textUpper,
+            ("text", "lower"): self._textLower,
+            ("text", "startsWith"): self._textStartsWith,
+            ("text", "endsWith"): self._textEndsWith,
+            ("text", "contains"): self._textContains,
+            ("text", "replace"): self._textReplace,
+            ("text", "split"): self._textSplit,
+            ("text", "join"): self._textJoin,
+            ("text", "repeat"): self._textRepeat,
+            ("time", "now"): self._timeNow,
+            ("time", "nowMs"): self._timeNowMs,
+            ("time", "monotonicMs"): self._timeMonotonicMs,
+            ("time", "formatUtc"): self._timeFormatUtc,
+            ("time", "parseIso"): self._timeParseIso,
+            ("date", "todayUtc"): self._dateTodayUtc,
+            ("date", "fromEpoch"): self._dateFromEpoch,
+            ("date", "isValid"): self._dateIsValid,
+            ("date", "year"): self._dateYear,
+            ("date", "month"): self._dateMonth,
+            ("date", "day"): self._dateDay,
+            ("date", "weekday"): self._dateWeekday,
+            ("date", "addDays"): self._dateAddDays,
+            ("date", "diffDays"): self._dateDiffDays,
+            ("date", "isLeapYear"): self._dateIsLeapYear,
+            ("timedate", "now"): self._timeNow,
+            ("timedate", "nowMs"): self._timeNowMs,
+            ("timedate", "monotonicMs"): self._timeMonotonicMs,
+            ("timedate", "formatUtc"): self._timeFormatUtc,
+            ("timedate", "parseIso"): self._timeParseIso,
+            ("timedate", "todayUtc"): self._dateTodayUtc,
+            ("timedate", "fromEpoch"): self._dateFromEpoch,
+            ("timedate", "isValidDate"): self._dateIsValid,
+            ("timedate", "year"): self._dateYear,
+            ("timedate", "month"): self._dateMonth,
+            ("timedate", "day"): self._dateDay,
+            ("timedate", "weekday"): self._dateWeekday,
+            ("timedate", "addDays"): self._dateAddDays,
+            ("timedate", "diffDays"): self._dateDiffDays,
+            ("timedate", "isLeapYear"): self._dateIsLeapYear,
         }
 
     def run(self, program: BytecodeProgram) -> object:
@@ -187,8 +295,28 @@ class VirtualMachine:
             _Frame(chunk, 0, locals_values, len(self.stack))
         )
         while len(self.frames) > base_depth:
-            self._execute_instruction()
+            try:
+                self._execute_instruction()
+            except LuminaRuntimeError as error:
+                if not self._unwindToHandler(base_depth, error):
+                    raise
         return self.last_result
+
+    def _unwindToHandler(self, baseDepth: int, error: LuminaRuntimeError) -> bool:
+        for index in range(len(self.frames) - 1, baseDepth - 1, -1):
+            frame = self.frames[index]
+            faultIp = frame.instruction_pointer - 1
+            for handler in frame.chunk.handlers:
+                if handler.start <= faultIp < handler.end:
+                    del self.frames[index + 1 :]
+                    del self.stack[frame.stack_base :]
+                    if 0 <= handler.error_slot < len(frame.locals):
+                        frame.locals[handler.error_slot] = error.message
+                    else:
+                        return False
+                    frame.instruction_pointer = handler.target
+                    return True
+        return False
 
     def _execute_instruction(self) -> None:
         stack_before = self.stack.copy()
@@ -1001,6 +1129,88 @@ class VirtualMachine:
         )
         return self._checked_int(frame, instruction, len(collection.values))
 
+    def _collectionsmap_clear(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collectionsmap.clear", frame, instruction
+        )
+        collection.values.clear()
+        return None
+
+    def _collectionsmap_keys(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collectionsmap.keys", frame, instruction
+        )
+        return _ArrayObject(list(collection.values.keys()))
+
+    def _collectionsmap_values(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collectionsmap.values", frame, instruction
+        )
+        return _ArrayObject([v for v in collection.values.values()])
+
+    def _collectionsmap_is_empty(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        collection = self._expect_map(
+            arguments[0], "collectionsmap.isEmpty", frame, instruction
+        )
+        return len(collection.values) == 0
+
+    def _convertparse_to_char(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convertparse.toChar", frame, instruction
+        )
+        if len(value) != 1:
+            self._raise_runtime_error(
+                frame, instruction, f"convertparse.toChar expects single character, got {value!r}"
+            )
+        return value
+
+    def _convertparse_is_int(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convertparse.isInt", frame, instruction
+        )
+        try:
+            int(value, 10)
+            return True
+        except ValueError:
+            return False
+
+    def _convertparse_is_float(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convertparse.isFloat", frame, instruction
+        )
+        try:
+            parsed = float(value)
+            return mathlib.isfinite(parsed)
+        except ValueError:
+            return False
+
+    def _convertparse_is_bool(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._expect_conversion_string(
+            arguments, "convertparse.isBool", frame, instruction
+        )
+        normalized = value.strip().lower()
+        return normalized in {"true", "false"}
+
     def _convert_parse_int(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
@@ -1055,6 +1265,638 @@ class VirtualMachine:
                 frame, instruction, "convert.format cannot format null"
             )
         return self._display_value(arguments[0])
+
+    def _expectStringArg(
+        self, value: object, name: str, frame: _Frame, instruction: Instruction
+    ) -> str:
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} cannot use null")
+        if not isinstance(value, str):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a string")
+        return value
+
+    def _normalizePosix(self, raw: str) -> str:
+        return posixpath.normpath(raw.replace("\\", "/"))
+
+    def _pathJoin(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        left = self._expectStringArg(arguments[0], "path.join", frame, instruction)
+        right = self._expectStringArg(arguments[1], "path.join", frame, instruction)
+        return posixpath.normpath(
+            posixpath.join(left.replace("\\", "/"), right.replace("\\", "/"))
+        )
+
+    def _pathNormalize(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        value = self._expectStringArg(arguments[0], "path.normalize", frame, instruction)
+        return self._normalizePosix(value)
+
+    def _pathBase(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        value = self._expectStringArg(arguments[0], "path.base", frame, instruction)
+        return posixpath.basename(self._normalizePosix(value))
+
+    def _pathDir(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        value = self._expectStringArg(arguments[0], "path.dir", frame, instruction)
+        return posixpath.dirname(self._normalizePosix(value)) or "."
+
+    def _pathExt(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        value = self._expectStringArg(arguments[0], "path.ext", frame, instruction)
+        return posixpath.splitext(self._normalizePosix(value))[1]
+
+    def _pathHasExt(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        value = self._expectStringArg(arguments[0], "path.hasExt", frame, instruction)
+        suffix = self._expectStringArg(arguments[1], "path.hasExt", frame, instruction)
+        if not suffix:
+            return False
+        normalizedSuffix = suffix if suffix.startswith(".") else f".{suffix}"
+        return posixpath.splitext(self._normalizePosix(value))[1] == normalizedSuffix
+
+    def _fsExists(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.exists", frame, instruction)
+        return Path(target).exists()
+
+    def _fsIsFile(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.isFile", frame, instruction)
+        return Path(target).is_file()
+
+    def _fsIsDir(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.isDir", frame, instruction)
+        return Path(target).is_dir()
+
+    def _fsReadText(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.readText", frame, instruction)
+        try:
+            return Path(target).read_text(encoding="utf-8")
+        except (OSError, UnicodeError, ValueError) as error:
+            self._raise_runtime_error(
+                frame, instruction, f"fs.readText failed for {target!r}: {error}"
+            )
+
+    def _fsWriteText(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.writeText", frame, instruction)
+        content = self._expectStringArg(arguments[1], "fs.writeText", frame, instruction)
+        try:
+            Path(target).write_text(content, encoding="utf-8")
+        except (OSError, UnicodeError, ValueError) as error:
+            self._raise_runtime_error(
+                frame, instruction, f"fs.writeText failed for {target!r}: {error}"
+            )
+        return None
+
+    def _fsListDir(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.listDir", frame, instruction)
+        try:
+            entries = sorted(item.name for item in Path(target).iterdir())
+        except (OSError, ValueError) as error:
+            self._raise_runtime_error(
+                frame, instruction, f"fs.listDir failed for {target!r}: {error}"
+            )
+        return _ArrayObject(entries)
+
+    def _fsMkdir(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.mkdir", frame, instruction)
+        try:
+            Path(target).mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as error:
+            self._raise_runtime_error(
+                frame, instruction, f"fs.mkdir failed for {target!r}: {error}"
+            )
+        return None
+
+    def _fsRemove(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "fs.remove", frame, instruction)
+        pathObj = Path(target)
+        if not pathObj.exists():
+            return False
+        if pathObj.is_dir():
+            self._raise_runtime_error(
+                frame, instruction, f"fs.remove cannot remove directory {target!r}"
+            )
+        try:
+            pathObj.unlink()
+        except (OSError, ValueError) as error:
+            self._raise_runtime_error(
+                frame, instruction, f"fs.remove failed for {target!r}: {error}"
+            )
+        return True
+
+    def _toJsonValue(
+        self, value: object, frame: _Frame, instruction: Instruction
+    ) -> object:
+        if value is None or type(value) in {bool, int, str}:
+            return value
+        if type(value) is float:
+            if not mathlib.isfinite(value):
+                self._raise_runtime_error(
+                    frame, instruction, "json.stringify cannot encode non-finite float"
+                )
+            return value
+        if isinstance(value, _ArrayObject):
+            return [self._toJsonValue(item, frame, instruction) for item in value.values]
+        if isinstance(value, _MapObject):
+            return dict(value.values)
+        self._raise_runtime_error(
+            frame, instruction, "json.stringify received unsupported value"
+        )
+
+    def _jsonStringify(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        encoded = self._toJsonValue(arguments[0], frame, instruction)
+        return jsonlib.dumps(
+            encoded, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
+        )
+
+    def _parseJson(
+        self, arguments: list[object], name: str, frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        raw = self._expectStringArg(arguments[0], name, frame, instruction)
+        try:
+            return jsonlib.loads(raw)
+        except jsonlib.JSONDecodeError as error:
+            self._raise_runtime_error(
+                frame, instruction, f"{name} invalid JSON: {error.msg}"
+            )
+
+    def _jsonIsValid(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        raw = self._expectStringArg(arguments[0], "json.isValid", frame, instruction)
+        try:
+            jsonlib.loads(raw)
+            return True
+        except jsonlib.JSONDecodeError:
+            return False
+
+    def _jsonParseString(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseString", frame, instruction)
+        if not isinstance(value, str):
+            self._raise_runtime_error(
+                frame, instruction, "json.parseString expected a JSON string"
+            )
+        return value
+
+    def _jsonParseInt(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseInt", frame, instruction)
+        if type(value) is not int:
+            self._raise_runtime_error(
+                frame, instruction, "json.parseInt expected a JSON integer"
+            )
+        return self._checked_int(frame, instruction, value)
+
+    def _jsonParseFloat(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseFloat", frame, instruction)
+        if type(value) not in {int, float}:
+            self._raise_runtime_error(
+                frame, instruction, "json.parseFloat expected a JSON number"
+            )
+        result = float(value)
+        if not mathlib.isfinite(result):
+            self._raise_runtime_error(
+                frame, instruction, "json.parseFloat value is out of range"
+            )
+        return result
+
+    def _jsonParseBool(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseBool", frame, instruction)
+        if type(value) is not bool:
+            self._raise_runtime_error(
+                frame, instruction, "json.parseBool expected a JSON boolean"
+            )
+        return value
+
+    def _jsonParseStringArray(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseStringArray", frame, instruction)
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            self._raise_runtime_error(
+                frame, instruction, "json.parseStringArray expected a JSON string array"
+            )
+        return _ArrayObject(value)
+
+    def _jsonParseIntArray(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseIntArray", frame, instruction)
+        if not isinstance(value, list) or not all(type(item) is int for item in value):
+            self._raise_runtime_error(
+                frame, instruction, "json.parseIntArray expected a JSON integer array"
+            )
+        return _ArrayObject(
+            [self._checked_int(frame, instruction, item) for item in value]
+        )
+
+    def _jsonParseMap(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        value = self._parseJson(arguments, "json.parseMap", frame, instruction)
+        if not isinstance(value, dict) or not all(
+            isinstance(key, str) and (item is None or isinstance(item, str))
+            for key, item in value.items()
+        ):
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                "json.parseMap expected a JSON object with string or null values",
+            )
+        return _MapObject(dict(value))
+
+    def _compileRegex(
+        self, rawPattern: object, name: str, frame: _Frame, instruction: Instruction
+    ) -> relib.Pattern[str]:
+        pattern = self._expectStringArg(rawPattern, name, frame, instruction)
+        try:
+            return relib.compile(pattern)
+        except relib.error as error:
+            self._raise_runtime_error(
+                frame, instruction, f"{name} invalid regex: {error}"
+            )
+
+    def _regexTest(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        compiled = self._compileRegex(arguments[0], "regex.test", frame, instruction)
+        target = self._expectStringArg(arguments[1], "regex.test", frame, instruction)
+        return compiled.search(target) is not None
+
+    def _regexMatch(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        compiled = self._compileRegex(arguments[0], "regex.match", frame, instruction)
+        target = self._expectStringArg(arguments[1], "regex.match", frame, instruction)
+        return compiled.fullmatch(target) is not None
+
+    def _regexFind(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        compiled = self._compileRegex(arguments[0], "regex.find", frame, instruction)
+        target = self._expectStringArg(arguments[1], "regex.find", frame, instruction)
+        match = compiled.search(target)
+        return match.group(0) if match is not None else ""
+
+    def _regexFindAll(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        compiled = self._compileRegex(arguments[0], "regex.findAll", frame, instruction)
+        target = self._expectStringArg(arguments[1], "regex.findAll", frame, instruction)
+        return _ArrayObject([match.group(0) for match in compiled.finditer(target)])
+
+    def _regexReplace(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        compiled = self._compileRegex(arguments[0], "regex.replace", frame, instruction)
+        replacement = self._expectStringArg(
+            arguments[1], "regex.replace", frame, instruction
+        )
+        target = self._expectStringArg(arguments[2], "regex.replace", frame, instruction)
+        try:
+            return compiled.sub(replacement, target)
+        except relib.error as error:
+            self._raise_runtime_error(
+                frame, instruction, f"regex.replace invalid replacement: {error}"
+            )
+
+    def _regexSplit(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        compiled = self._compileRegex(arguments[0], "regex.split", frame, instruction)
+        target = self._expectStringArg(arguments[1], "regex.split", frame, instruction)
+        return _ArrayObject(compiled.split(target))
+
+    def _textTrim(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._expectStringArg(arguments[0], "text.trim", frame, instruction).strip()
+
+    def _textTrimStart(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._expectStringArg(
+            arguments[0], "text.trimStart", frame, instruction
+        ).lstrip()
+
+    def _textTrimEnd(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._expectStringArg(
+            arguments[0], "text.trimEnd", frame, instruction
+        ).rstrip()
+
+    def _textUpper(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._expectStringArg(arguments[0], "text.upper", frame, instruction).upper()
+
+    def _textLower(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._expectStringArg(arguments[0], "text.lower", frame, instruction).lower()
+
+    def _textStartsWith(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        value = self._expectStringArg(arguments[0], "text.startsWith", frame, instruction)
+        prefix = self._expectStringArg(arguments[1], "text.startsWith", frame, instruction)
+        return value.startswith(prefix)
+
+    def _textEndsWith(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        value = self._expectStringArg(arguments[0], "text.endsWith", frame, instruction)
+        suffix = self._expectStringArg(arguments[1], "text.endsWith", frame, instruction)
+        return value.endswith(suffix)
+
+    def _textContains(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        value = self._expectStringArg(arguments[0], "text.contains", frame, instruction)
+        needle = self._expectStringArg(arguments[1], "text.contains", frame, instruction)
+        return needle in value
+
+    def _textReplace(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        value = self._expectStringArg(arguments[0], "text.replace", frame, instruction)
+        old = self._expectStringArg(arguments[1], "text.replace", frame, instruction)
+        new = self._expectStringArg(arguments[2], "text.replace", frame, instruction)
+        return value.replace(old, new)
+
+    def _textSplit(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        value = self._expectStringArg(arguments[0], "text.split", frame, instruction)
+        sep = self._expectStringArg(arguments[1], "text.split", frame, instruction)
+        if sep == "":
+            self._raise_runtime_error(
+                frame, instruction, "text.split separator cannot be empty"
+            )
+        return _ArrayObject(value.split(sep))
+
+    def _textJoin(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        sep = self._expectStringArg(arguments[0], "text.join", frame, instruction)
+        parts = arguments[1]
+        if parts is None:
+            self._raise_runtime_error(frame, instruction, "text.join cannot use null")
+        if not isinstance(parts, _ArrayObject) or not all(
+            isinstance(item, str) for item in parts.values
+        ):
+            self._raise_runtime_error(
+                frame, instruction, "text.join expects a string array"
+            )
+        return sep.join(parts.values)
+
+    def _textRepeat(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        value = self._expectStringArg(arguments[0], "text.repeat", frame, instruction)
+        count = arguments[1]
+        if type(count) is not int:
+            self._raise_runtime_error(
+                frame, instruction, "text.repeat expects an int count"
+            )
+        if count < 0:
+            self._raise_runtime_error(
+                frame, instruction, "text.repeat count cannot be negative"
+            )
+        return value * count
+
+    def _timeNow(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return self._checked_int(frame, instruction, int(timelib.time()))
+
+    def _timeNowMs(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return self._checked_int(frame, instruction, timelib.time_ns() // 1_000_000)
+
+    def _timeMonotonicMs(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return self._checked_int(frame, instruction, timelib.monotonic_ns() // 1_000_000)
+
+    def _epochToUtcDatetime(
+        self, rawEpoch: object, name: str, frame: _Frame, instruction: Instruction
+    ) -> datetimelib.datetime:
+        if type(rawEpoch) is not int:
+            self._raise_runtime_error(frame, instruction, f"{name} expects an int epoch")
+        try:
+            return datetimelib.datetime.fromtimestamp(
+                rawEpoch, tz=datetimelib.timezone.utc
+            )
+        except (OSError, OverflowError, ValueError) as error:
+            self._raise_runtime_error(
+                frame, instruction, f"{name} invalid epoch {rawEpoch}: {error}"
+            )
+
+    def _timeFormatUtc(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        dt = self._epochToUtcDatetime(
+            arguments[0], "time.formatUtc", frame, instruction
+        )
+        return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _timeParseIso(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        raw = self._expectStringArg(arguments[0], "time.parseIso", frame, instruction)
+        normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        try:
+            dt = datetimelib.datetime.fromisoformat(normalized)
+        except ValueError as error:
+            self._raise_runtime_error(
+                frame, instruction, f"time.parseIso invalid timestamp {raw!r}: {error}"
+            )
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetimelib.timezone.utc)
+        return self._checked_int(frame, instruction, int(dt.timestamp()))
+
+    def _parseIsoDate(
+        self, rawValue: object, name: str, frame: _Frame, instruction: Instruction
+    ) -> datetimelib.date:
+        raw = self._expectStringArg(rawValue, name, frame, instruction)
+        if len(raw) != 10:
+            self._raise_runtime_error(
+                frame, instruction, f"{name} expected ISO date YYYY-MM-DD, got {raw!r}"
+            )
+        try:
+            return datetimelib.date.fromisoformat(raw)
+        except ValueError as error:
+            self._raise_runtime_error(
+                frame, instruction, f"{name} invalid date {raw!r}: {error}"
+            )
+
+    def _dateTodayUtc(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return datetimelib.datetime.now(datetimelib.timezone.utc).date().isoformat()
+
+    def _dateFromEpoch(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        dt = self._epochToUtcDatetime(
+            arguments[0], "date.fromEpoch", frame, instruction
+        )
+        return dt.date().isoformat()
+
+    def _dateIsValid(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        raw = self._expectStringArg(arguments[0], "date.isValid", frame, instruction)
+        if len(raw) != 10:
+            return False
+        try:
+            datetimelib.date.fromisoformat(raw)
+            return True
+        except ValueError:
+            return False
+
+    def _dateYear(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._parseIsoDate(arguments[0], "date.year", frame, instruction).year
+
+    def _dateMonth(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._parseIsoDate(arguments[0], "date.month", frame, instruction).month
+
+    def _dateDay(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._parseIsoDate(arguments[0], "date.day", frame, instruction).day
+
+    def _dateWeekday(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        return self._parseIsoDate(
+            arguments[0], "date.weekday", frame, instruction
+        ).weekday()
+
+    def _dateAddDays(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        parsed = self._parseIsoDate(arguments[0], "date.addDays", frame, instruction)
+        days = arguments[1]
+        if type(days) is not int:
+            self._raise_runtime_error(
+                frame, instruction, "date.addDays expects an int day offset"
+            )
+        try:
+            return (parsed + datetimelib.timedelta(days=days)).isoformat()
+        except OverflowError as error:
+            self._raise_runtime_error(
+                frame, instruction, f"date.addDays overflow: {error}"
+            )
+
+    def _dateDiffDays(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        left = self._parseIsoDate(arguments[0], "date.diffDays", frame, instruction)
+        right = self._parseIsoDate(arguments[1], "date.diffDays", frame, instruction)
+        return self._checked_int(frame, instruction, (left - right).days)
+
+    def _dateIsLeapYear(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        year = arguments[0]
+        if type(year) is not int:
+            self._raise_runtime_error(
+                frame, instruction, "date.isLeapYear expects an int year"
+            )
+        if not 1 <= year <= 9999:
+            self._raise_runtime_error(
+                frame, instruction, f"date.isLeapYear year out of range: {year}"
+            )
+        return calendarlib.isleap(year)
 
     def _expect_map(
         self,

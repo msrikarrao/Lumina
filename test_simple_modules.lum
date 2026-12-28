@@ -1,0 +1,8 @@
+import collections;
+import collectionsmap;
+
+fn main() -> void {
+    println("Testing collectionsmap");
+    map data = collectionsmap.create();
+    println("Created map");
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import NoReturn
 
@@ -41,6 +42,7 @@ from lumina.ast import (
     TernaryExpr,
     ThisExpr,
     TopLevel,
+    TryStmt,
     TypeRef,
     UnaryExpr,
     VarDecl,
@@ -53,7 +55,26 @@ _REFERENCE_TYPES = {"map"}
 _ALL_TYPES = _VALUE_TYPES | _REFERENCE_TYPES | {"void"}
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
-_MODULE_NAMES = {"math", "io", "String", "array", "collections", "convert"}
+_ALWAYS_RESERVED_MODULES = {
+    "math",
+    "io",
+    "String",
+    "array",
+    "collections",
+    "collectionsmap",
+    "convert",
+    "convertparse",
+}
+_MODULE_NAMES = _ALWAYS_RESERVED_MODULES | {
+    "path",
+    "fs",
+    "json",
+    "regex",
+    "text",
+    "time",
+    "timedate",
+    "date",
+}
 _ARRAY_ELEMENT_TYPES = _VALUE_TYPES
 _NOT_CONSTANT = object()
 
@@ -157,6 +178,19 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
         "size": (NativeSignature(("map",), "int"),),
         "mapSize": (NativeSignature(("map",), "int"),),
     },
+    "collectionsmap": {
+        "create": (NativeSignature((), "map"),),
+        "new": (NativeSignature((), "map"),),
+        "set": (NativeSignature(("map", "string", "string"), "void"),),
+        "get": (NativeSignature(("map", "string"), "string"),),
+        "has": (NativeSignature(("map", "string"), "bool"),),
+        "remove": (NativeSignature(("map", "string"), "bool"),),
+        "clear": (NativeSignature(("map",), "void"),),
+        "size": (NativeSignature(("map",), "int"),),
+        "keys": (NativeSignature(("map",), "string[]"),),
+        "values": (NativeSignature(("map",), "string[]"),),
+        "isEmpty": (NativeSignature(("map",), "bool"),),
+    },
     "convert": {
         "parseInt": (NativeSignature(("string",), "int"),),
         "parseFloat": (NativeSignature(("string",), "float"),),
@@ -165,6 +199,117 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
             NativeSignature((value_type,), "string")
             for value_type in sorted(_VALUE_TYPES)
         ),
+    },
+    "convertparse": {
+        "toInt": (NativeSignature(("string",), "int"),),
+        "toFloat": (NativeSignature(("string",), "float"),),
+        "toBool": (NativeSignature(("string",), "bool"),),
+        "toChar": (NativeSignature(("string",), "char"),),
+        "toString": tuple(
+            NativeSignature((value_type,), "string")
+            for value_type in sorted(_VALUE_TYPES)
+        ),
+        "isInt": (NativeSignature(("string",), "bool"),),
+        "isFloat": (NativeSignature(("string",), "bool"),),
+        "isBool": (NativeSignature(("string",), "bool"),),
+    },
+    "path": {
+        "join": (NativeSignature(("string", "string"), "string"),),
+        "normalize": (NativeSignature(("string",), "string"),),
+        "base": (NativeSignature(("string",), "string"),),
+        "dir": (NativeSignature(("string",), "string"),),
+        "ext": (NativeSignature(("string",), "string"),),
+        "hasExt": (NativeSignature(("string", "string"), "bool"),),
+    },
+    "fs": {
+        "exists": (NativeSignature(("string",), "bool"),),
+        "isFile": (NativeSignature(("string",), "bool"),),
+        "isDir": (NativeSignature(("string",), "bool"),),
+        "readText": (NativeSignature(("string",), "string"),),
+        "writeText": (NativeSignature(("string", "string"), "void"),),
+        "listDir": (NativeSignature(("string",), "string[]"),),
+        "mkdir": (NativeSignature(("string",), "void"),),
+        "remove": (NativeSignature(("string",), "bool"),),
+    },
+    "json": {
+        "isValid": (NativeSignature(("string",), "bool"),),
+        "parseString": (NativeSignature(("string",), "string"),),
+        "parseInt": (NativeSignature(("string",), "int"),),
+        "parseFloat": (NativeSignature(("string",), "float"),),
+        "parseBool": (NativeSignature(("string",), "bool"),),
+        "parseStringArray": (NativeSignature(("string",), "string[]"),),
+        "parseIntArray": (NativeSignature(("string",), "int[]"),),
+        "parseMap": (NativeSignature(("string",), "map"),),
+    },
+    "regex": {
+        "test": (NativeSignature(("string", "string"), "bool"),),
+        "match": (NativeSignature(("string", "string"), "bool"),),
+        "find": (NativeSignature(("string", "string"), "string"),),
+        "findAll": (NativeSignature(("string", "string"), "string[]"),),
+        "replace": (NativeSignature(("string", "string", "string"), "string"),),
+        "split": (NativeSignature(("string", "string"), "string[]"),),
+        "trim": (NativeSignature(("string",), "string"),),
+        "trimStart": (NativeSignature(("string",), "string"),),
+        "trimEnd": (NativeSignature(("string",), "string"),),
+        "upper": (NativeSignature(("string",), "string"),),
+        "lower": (NativeSignature(("string",), "string"),),
+        "startsWith": (NativeSignature(("string", "string"), "bool"),),
+        "endsWith": (NativeSignature(("string", "string"), "bool"),),
+        "contains": (NativeSignature(("string", "string"), "bool"),),
+        "literalReplace": (NativeSignature(("string", "string", "string"), "string"),),
+        "literalSplit": (NativeSignature(("string", "string"), "string[]"),),
+        "join": (NativeSignature(("string", "string[]"), "string"),),
+        "repeat": (NativeSignature(("string", "int"), "string"),),
+    },
+    "text": {
+        "trim": (NativeSignature(("string",), "string"),),
+        "trimStart": (NativeSignature(("string",), "string"),),
+        "trimEnd": (NativeSignature(("string",), "string"),),
+        "upper": (NativeSignature(("string",), "string"),),
+        "lower": (NativeSignature(("string",), "string"),),
+        "startsWith": (NativeSignature(("string", "string"), "bool"),),
+        "endsWith": (NativeSignature(("string", "string"), "bool"),),
+        "contains": (NativeSignature(("string", "string"), "bool"),),
+        "replace": (NativeSignature(("string", "string", "string"), "string"),),
+        "split": (NativeSignature(("string", "string"), "string[]"),),
+        "join": (NativeSignature(("string", "string[]"), "string"),),
+        "repeat": (NativeSignature(("string", "int"), "string"),),
+    },
+    "time": {
+        "now": (NativeSignature((), "int"),),
+        "nowMs": (NativeSignature((), "int"),),
+        "monotonicMs": (NativeSignature((), "int"),),
+        "formatUtc": (NativeSignature(("int",), "string"),),
+        "parseIso": (NativeSignature(("string",), "int"),),
+    },
+    "date": {
+        "todayUtc": (NativeSignature((), "string"),),
+        "fromEpoch": (NativeSignature(("int",), "string"),),
+        "isValid": (NativeSignature(("string",), "bool"),),
+        "year": (NativeSignature(("string",), "int"),),
+        "month": (NativeSignature(("string",), "int"),),
+        "day": (NativeSignature(("string",), "int"),),
+        "weekday": (NativeSignature(("string",), "int"),),
+        "addDays": (NativeSignature(("string", "int"), "string"),),
+        "diffDays": (NativeSignature(("string", "string"), "int"),),
+        "isLeapYear": (NativeSignature(("int",), "bool"),),
+    },
+    "timedate": {
+        "now": (NativeSignature((), "int"),),
+        "nowMs": (NativeSignature((), "int"),),
+        "monotonicMs": (NativeSignature((), "int"),),
+        "formatUtc": (NativeSignature(("int",), "string"),),
+        "parseIso": (NativeSignature(("string",), "int"),),
+        "todayUtc": (NativeSignature((), "string"),),
+        "fromEpoch": (NativeSignature(("int",), "string"),),
+        "isValidDate": (NativeSignature(("string",), "bool"),),
+        "year": (NativeSignature(("string",), "int"),),
+        "month": (NativeSignature(("string",), "int"),),
+        "day": (NativeSignature(("string",), "int"),),
+        "weekday": (NativeSignature(("string",), "int"),),
+        "addDays": (NativeSignature(("string", "int"), "string"),),
+        "diffDays": (NativeSignature(("string", "string"), "int"),),
+        "isLeapYear": (NativeSignature(("int",), "bool"),),
     },
 }
 
@@ -849,6 +994,8 @@ class SemanticAnalyzer:
             return False
         if isinstance(statement, SwitchStmt):
             return self._check_switch(statement)
+        if isinstance(statement, TryStmt):
+            return self._checkTry(statement)
         if isinstance(statement, BreakStmt):
             if self.break_depth == 0:
                 self._fail(
@@ -971,6 +1118,53 @@ class SemanticAnalyzer:
         self.initialized = before
         self.deleted = before_deleted.union(*deleted_states)
         return default_seen and bool(case_returns) and all(case_returns)
+
+    def _checkTry(self, statement: TryStmt) -> bool:
+        beforeInit = set(self.initialized)
+        beforeDeleted = set(self.deleted)
+        tryReturns = self._check_block(statement.try_block)
+        tryInit = set(self.initialized)
+        tryDeleted = set(self.deleted)
+
+        errorType = self._checked_type(statement.error_type, allow_void=False)
+        if errorType != "string":
+            self._type_mismatch("string", errorType, "catch binding", statement.error_type)
+
+        self.initialized = set(beforeInit)
+        self.deleted = set(beforeDeleted)
+        self.scopes.append({})
+        try:
+            symbol = self._new_symbol("string", statement.error_is_const)
+            self.scopes[-1][statement.error_name] = symbol
+            self.initialized.add(symbol.symbol_id)
+            catchReturns = self._check_statements(statement.catch_block.statements)
+            catchInit = set(self.initialized)
+            catchDeleted = set(self.deleted)
+        finally:
+            localIds = {item.symbol_id for item in self.scopes[-1].values()}
+            self.scopes.pop()
+            self.initialized.difference_update(localIds)
+            self.deleted.difference_update(localIds)
+            for itemId in localIds:
+                self.constant_values.pop(itemId, None)
+        catchInit.difference_update(localIds)
+        catchDeleted.difference_update(localIds)
+
+        if tryReturns and catchReturns:
+            self.initialized = beforeInit
+            self.deleted = beforeDeleted
+            return True
+        if tryReturns:
+            self.initialized = catchInit
+            self.deleted = catchDeleted
+            return False
+        if catchReturns:
+            self.initialized = tryInit
+            self.deleted = tryDeleted
+            return False
+        self.initialized = tryInit & catchInit
+        self.deleted = tryDeleted | catchDeleted
+        return False
 
     def _check_block(self, block: BlockStmt) -> bool:
         self.scopes.append({})
@@ -1815,6 +2009,30 @@ class SemanticAnalyzer:
                     "argument to convert.format", arguments[0]
                 )
             return "string"
+        if module_name == "json" and member.name == "stringify":
+            if len(arguments) != 1:
+                self._fail(
+                    "SEM004",
+                    f"json.stringify expects 1 argument(s), got {len(arguments)}",
+                    call,
+                )
+            valueType = self._expression_type(arguments[0])
+            if (
+                valueType == "null"
+                or valueType == "map"
+                or valueType in _VALUE_TYPES
+                or (
+                    valueType.endswith("[]")
+                    and self._array_base_type(valueType) in _VALUE_TYPES
+                )
+            ):
+                return "string"
+            self._type_mismatch(
+                "JSON-serializable value",
+                valueType,
+                "argument to json.stringify",
+                arguments[0],
+            )
         overloads = module.get(member.name)
         if overloads is None:
             self._fail(
@@ -2144,7 +2362,9 @@ class SemanticAnalyzer:
     def _declare_local(
         self, name: str, symbol: VariableSymbol, node: Node | None = None
     ) -> None:
-        if name in _MODULE_NAMES:
+        if name in _ALWAYS_RESERVED_MODULES or (
+            name in _MODULE_NAMES and name in self.requested_modules
+        ):
             self._fail("SEM007", f"module name {name!r} is reserved", node)
         scope = self.scopes[-1]
         if name in scope:
@@ -2190,6 +2410,16 @@ class SemanticAnalyzer:
                 return left * right
         return None
 
+    def _castOperandSource(self, expression: Expr) -> str | None:
+        if isinstance(expression, LiteralExpr):
+            return expression.type_name
+        if isinstance(expression, CastExpr):
+            return expression.target_type.name
+        if isinstance(expression, NameExpr):
+            symbol = self._find_variable(expression.name)
+            return symbol.type_name if symbol is not None else None
+        return None
+
     def _constant_value(self, expression: Expr) -> object:
         if isinstance(expression, LiteralExpr):
             return expression.value
@@ -2198,34 +2428,33 @@ class SemanticAnalyzer:
             if value is _NOT_CONSTANT:
                 return _NOT_CONSTANT
             target = expression.target_type.name
-            source = (
-                expression.operand.type_name
-                if isinstance(expression.operand, LiteralExpr)
-                else (
-                    self._find_variable(expression.operand.name).type_name
-                    if isinstance(expression.operand, NameExpr)
-                    and self._find_variable(expression.operand.name) is not None
-                    else None
-                )
-            )
+            source = self._castOperandSource(expression.operand)
             try:
                 if target == "string" and type(value) in {int, float, bool, str}:
                     return str(value).lower() if type(value) is bool else str(value)
                 if target == "int":
+                    convertedInt: int | None = None
                     if source == "char" and isinstance(value, str):
                         try:
-                            return int(value, 10)
+                            convertedInt = int(value, 10)
                         except ValueError:
-                            return ord(value)
-                    if type(value) in {int, float, bool}:
-                        return int(value)
-                    if isinstance(value, str):
-                        return int(value, 10)
+                            convertedInt = ord(value)
+                    elif type(value) in {int, float, bool}:
+                        convertedInt = int(value)
+                    elif isinstance(value, str):
+                        convertedInt = int(value, 10)
+                    if convertedInt is not None and _INT_MIN <= convertedInt <= _INT_MAX:
+                        return convertedInt
+                    return _NOT_CONSTANT
                 if target == "float":
+                    convertedFloat: float | None = None
                     if type(value) in {int, float, bool}:
-                        return float(value)
-                    if isinstance(value, str):
-                        return float(value)
+                        convertedFloat = float(value)
+                    elif isinstance(value, str):
+                        convertedFloat = float(value)
+                    if convertedFloat is not None and math.isfinite(convertedFloat):
+                        return convertedFloat
+                    return _NOT_CONSTANT
                 if target == "bool":
                     if type(value) is bool:
                         return value

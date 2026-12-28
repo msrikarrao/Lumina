@@ -1,0 +1,5 @@
+int x = 10;
+println("x:", x);
+x += 5;
+println("x after += 5:", x);
+:quit

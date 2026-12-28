@@ -1,0 +1,28 @@
+import String;
+class Bucket{
+    public int level;
+    public Bucket(int level){
+        this.level = level;
+        this.level += 2;
+    }
+    public fn scale(int factor) -> void{
+        level *= factor;
+        level -= 1;
+        level /= 2;
+    }
+}
+fn main() -> void{
+    int total = 10;
+    total += 5;
+    total -= 3;
+    string name = "Lum";
+    name += "ina";
+    int[] slots = [1, 2];
+    slots[0] += 4;
+    Bucket bucket = new Bucket(3);
+    bucket.scale(4);
+    bucket.level += 1;
+    print(name);
+    print(" ");
+    println(total, slots, bucket.level);
+}

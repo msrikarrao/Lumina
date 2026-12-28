@@ -1,0 +1,4 @@
+fn main() -> void {
+    int x = "hello";
+    println("x:", x);
+}

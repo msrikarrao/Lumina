@@ -1,0 +1,11 @@
+int x = 10;
+println("x:", x);
+fn double(int n) -> int { return n * 2; }
+int y = double(x);
+println("y:", y);
+class Counter { public int value; public Counter(int v) { this.value = v; } }
+Counter c = new Counter(5);
+println("Counter value:", c.value);
+c.value += 10;
+println("After += 10:", c.value);
+:quit

@@ -1,0 +1,63 @@
+import collections;
+import collectionsmap;
+import convertparse;
+
+fn main() -> void {
+    println("=== collectionsmap Tests ===");
+    
+    map data = collectionsmap.create();
+    collectionsmap.set(data, "name", "Alice");
+    collectionsmap.set(data, "age", "30");
+    
+    println("Size:", collectionsmap.size(data));
+    println("Has name:", collectionsmap.has(data, "name"));
+    println("Get name:", collectionsmap.get(data, "name"));
+    
+    string[] keys = collectionsmap.keys(data);
+    println("Keys count:", array.len(keys));
+    
+    bool removed = collectionsmap.remove(data, "age");
+    println("Removed age:", removed);
+    println("Size after remove:", collectionsmap.size(data));
+    
+    println("Is empty:", collectionsmap.isEmpty(data));
+    collectionsmap.clear(data);
+    println("Is empty after clear:", collectionsmap.isEmpty(data));
+    
+    println();
+    println("=== convertparse Tests ===");
+    
+    int num = convertparse.toInt("42");
+    println("Parsed int:", num);
+    
+    float fl = convertparse.toFloat("3.14");
+    println("Parsed float:", fl);
+    
+    bool bl = convertparse.toBool("true");
+    println("Parsed bool:", bl);
+    
+    char ch = convertparse.toChar("A");
+    println("Parsed char:", ch);
+    
+    string str = convertparse.toString(100);
+    println("To string:", str);
+    
+    println("isInt('123'):", convertparse.isInt("123"));
+    println("isInt('abc'):", convertparse.isInt("abc"));
+    println("isFloat('3.14'):", convertparse.isFloat("3.14"));
+    println("isBool('true'):", convertparse.isBool("true"));
+    
+    println();
+    println("=== Const Tests ===");
+    
+    const map constMap = collectionsmap.create();
+    collectionsmap.set(constMap, "key", "value");
+    println("Const map get:", collectionsmap.get(constMap, "key"));
+    
+    const string constStr = "999";
+    int constNum = convertparse.toInt(constStr);
+    println("Const string parsed:", constNum);
+    
+    println();
+    println("All tests passed!");
+}

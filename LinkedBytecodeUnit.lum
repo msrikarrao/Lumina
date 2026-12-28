@@ -1,0 +1,91 @@
+import String;
+import io;
+import math;
+
+class BytecodeUnit {
+    private string unitId;
+    public int slotNo;
+    public int score;
+
+    public BytecodeUnit(string unitId, int slotNo, int score) {
+        this.unitId = unitId;
+        this.slotNo = math.max(slotNo, 0);
+        this.score = math.max(score, 0);
+    }
+
+    public fn runCmd(int cmd, int delta) -> void {
+        const int mag = math.abs(delta);
+        switch (cmd) {
+            case 1:
+                score = score + mag;
+                break;
+            case 2:
+                score = math.max(score - mag, 0);
+                break;
+            default:
+                slotNo = slotNo + mag;
+                break;
+        }
+    }
+
+    public fn badge() -> string {
+        const string state = score >= 12 ? "VALID" : "PENDING";
+        const string a = String.concat(unitId, ":");
+        const string b = String.concat(a, String.toString(slotNo));
+        const string c = String.concat(b, "[");
+        const string d = String.concat(c, state);
+        const string e = String.concat(d, "]=");
+        return String.concat(e, String.toString(score));
+    }
+}
+
+class LinkedBytecodeUnit extends BytecodeUnit {
+    private int salt;
+
+    public LinkedBytecodeUnit(string unitId, int slotNo, int score, int salt) {
+        super(unitId, slotNo, score);
+        this.salt = math.max(salt, 1);
+    }
+
+    public fn mixSalt(int factor) -> void {
+        salt = salt + math.max(factor, 0);
+    }
+
+    public fn report() -> string {
+        const string left = badge();
+        const string right = String.concat(" (salt=", String.toString(salt));
+        return String.concat(left, String.concat(right, ")"));
+    }
+}
+
+fn main() -> void {
+    int[] plan = new int[2];
+    array.set(plan, 0, 1);
+    array.set(plan, 1, 3);
+
+    const LinkedBytecodeUnit baseUnit = new LinkedBytecodeUnit("MOD_HDR", 1, 6, 4);
+    LinkedBytecodeUnit activeUnit = new LinkedBytecodeUnit("MOD_CODE", 2, 9, 2);
+
+    activeUnit.runCmd(array.get(plan, 0), 5);
+    activeUnit.runCmd(array.get(plan, 1), 1);
+    activeUnit.mixSalt(3);
+
+    print("Base -> ");
+    println(baseUnit.report());
+    print("Active -> ");
+    println(activeUnit.report());
+
+    const string summary = activeUnit.report();
+    io.writeFile("lumina_unit_check.txt", summary);
+    const string loaded = io.readFile("lumina_unit_check.txt");
+    print("Chars -> ");
+    println(String.toString(String.len(loaded)));
+
+    BytecodeUnit emptyUnit = null;
+    if (emptyUnit == null) {
+        println("Null check ok");
+    }
+
+    LinkedBytecodeUnit scratchUnit = new LinkedBytecodeUnit("SCRATCH", 0, 1, 1);
+    del scratchUnit;
+}

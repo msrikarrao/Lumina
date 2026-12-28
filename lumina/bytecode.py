@@ -36,6 +36,7 @@ from lumina.ast import (
     SuperExpr,
     TernaryExpr,
     ThisExpr,
+    TryStmt,
     UnaryExpr,
     VarDecl,
     VarDeclGroup,
@@ -101,11 +102,20 @@ class Instruction:
 
 
 @dataclass(frozen=True)
+class ExceptionHandler:
+    start: int
+    end: int
+    target: int
+    error_slot: int
+
+
+@dataclass(frozen=True)
 class CodeChunk:
     name: str
     instructions: list[Instruction]
     parameter_count: int
     local_count: int
+    handlers: list[ExceptionHandler] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -141,6 +151,7 @@ class BytecodeCompiler:
         self.max_local_count = 0
         self.loops: list[_LoopContext] = []
         self.break_contexts: list[list[int]] = []
+        self.handlers: list[ExceptionHandler] = []
 
     def compile(self, program: Program) -> BytecodeProgram:
         checked_program = analyze(program)
@@ -366,6 +377,7 @@ class BytecodeCompiler:
         self.max_local_count = 0
         self.loops = []
         self.break_contexts = []
+        self.handlers = []
 
     def _finish_chunk(self, name: str, parameter_count: int) -> CodeChunk:
         return CodeChunk(
@@ -373,6 +385,7 @@ class BytecodeCompiler:
             self.instructions,
             parameter_count,
             self.max_local_count,
+            self.handlers,
         )
 
     def _compile_statement(self, statement: Stmt) -> None:
@@ -423,6 +436,9 @@ class BytecodeCompiler:
             return
         if isinstance(statement, SwitchStmt):
             self._compile_switch(statement)
+            return
+        if isinstance(statement, TryStmt):
+            self._compileTry(statement)
             return
         if isinstance(statement, WhileStmt):
             condition_start = len(self.instructions)
@@ -550,6 +566,22 @@ class BytecodeCompiler:
         self._emit(Op.DELETE_LOCAL, selector_slot, statement)
         self.scopes.pop()
         self.local_count = saved_local_count
+
+    def _compileTry(self, statement: TryStmt) -> None:
+        start = len(self.instructions)
+        self._compile_scoped(statement.try_block)
+        end = len(self.instructions)
+        skipCatch = self._emit(Op.JUMP, -1, statement)
+        catchTarget = len(self.instructions)
+        self.scopes.append({})
+        try:
+            errorSlot = self._declare_local(statement.error_name)
+            for child in statement.catch_block.statements:
+                self._compile_statement(child)
+        finally:
+            self.scopes.pop()
+        self._patch(skipCatch, len(self.instructions))
+        self.handlers.append(ExceptionHandler(start, end, catchTarget, errorSlot))
 
     def _compile_scoped(self, statement: Stmt) -> None:
         self.scopes.append({})
@@ -809,7 +841,7 @@ class BytecodeCompiler:
             elif isinstance(expression.callee, MemberExpr) and isinstance(
                 expression.callee.object, NameExpr
             ) and expression.callee.object.name in {
-                "math", "io", "String", "array", "collections", "convert"
+                "math", "io", "String", "array", "collections", "collectionsmap", "convert", "convertparse", "path", "fs", "json", "regex", "text", "time", "date", "timedate"
             }:
                 if (
                     expression.callee.object.name == "String"
@@ -1016,4 +1048,11 @@ def format_bytecode(program: BytecodeProgram) -> str:
                 else ""
             )
             lines.append(f"  {index:04d} {instruction.op.name}{operand}{location}")
+        if chunk.handlers:
+            lines.append("  Handlers:")
+            for handler in chunk.handlers:
+                lines.append(
+                    f"    try [{handler.start:04d}..{handler.end:04d}) "
+                    f"-> catch {handler.target:04d} (error={handler.error_slot})"
+                )
     return "\n".join(lines)

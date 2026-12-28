@@ -1,0 +1,72 @@
+import String;
+import array;
+import io;
+import math;
+import regex;
+
+class LogParser {
+    private string pattern;
+    public int matchedCount;
+
+    public LogParser(string pattern) {
+        this.pattern = pattern;
+        this.matchedCount = 0;
+    }
+
+    public fn classify(string line) -> string {
+        const bool isMatch = regex.test(pattern, line);
+        const int mode = isMatch ? 1 : 2;
+        switch (mode) {
+            case 1:
+                matchedCount = math.min(matchedCount + 1, 100);
+                return String.concat("MATCH: ", regex.find(pattern, line));
+            case 2:
+                return "MISS";
+            default:
+                return "UNKNOWN";
+        }
+    }
+}
+
+class StrictLogParser extends LogParser {
+    private string prefix;
+
+    public StrictLogParser(string pattern, string prefix) {
+        super(pattern);
+        this.prefix = prefix;
+    }
+
+    public fn reportLine(string line) -> string {
+        const string status = classify(line);
+        const string a = String.concat(prefix, " -> ");
+        return String.concat(a, status);
+    }
+}
+
+fn main() -> void {
+    string[] samples = new string[3];
+    array.set(samples, 0, "ERR-404: not found");
+    array.set(samples, 1, "OK-200: healthy");
+    array.set(samples, 2, "ERR-500: timeout");
+
+    const StrictLogParser parser = new StrictLogParser("ERR-[0-9]+", "AUDIT");
+
+    for (int i = 0; i < 3; i = i + 1) {
+        println(parser.reportLine(array.get(samples, i)));
+    }
+
+    const string cleaned = regex.replace("\\s+", ",", "ERR-404   ERR-500");
+    print("Normalized: ");
+    println(cleaned);
+
+    print("Total matches: ");
+    println(String.toString(parser.matchedCount));
+
+    io.writeFile("regex_audit.txt", cleaned);
+    LogParser fallback = null;
+    if (fallback == null) {
+        println("No fallback parser");
+    }
+
+    parser;
+}

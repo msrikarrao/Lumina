@@ -1,0 +1,34 @@
+import regex;
+import timedate;
+
+fn main() -> void {
+    string text = "Hello World 2024";
+    string pattern = "[0-9]+";
+    
+    print("Text:", text);
+    println();
+    print("Upper:", regex.upper(text));
+    println();
+    print("Has digits:", regex.test(pattern, text));
+    println();
+    print("Found:", regex.find(pattern, text));
+    println();
+    
+    int epoch = 1704067200;
+    print("Epoch:", epoch);
+    println();
+    print("Formatted:", timedate.formatUtc(epoch));
+    println();
+    
+    string date = "2024-06-15";
+    print("Date:", date);
+    println();
+    print("Year:", timedate.year(date));
+    println();
+    print("Month:", timedate.month(date));
+    println();
+    
+    string future = timedate.addDays(date, 7);
+    print("Plus 7 days:", future);
+    println();
+}

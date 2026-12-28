@@ -1,0 +1,92 @@
+import regex;
+import timedate;
+
+fn main() -> void {
+    println("=== regex Module Tests ===");
+    
+    string text = "Hello World 123";
+    
+    println("Original:", text);
+    println("Upper:", regex.upper(text));
+    println("Lower:", regex.lower(text));
+    println("Trim spaces:", regex.trim("  spaces  "));
+    
+    string pattern = "[0-9]+";
+    println("Test regex [0-9]+:", regex.test(pattern, text));
+    println("Find digits:", regex.find(pattern, text));
+    
+    string emails = "alice@test.com bob@example.org";
+    string emailPattern = "[a-z]+@[a-z]+\\.[a-z]+";
+    string[] found = regex.findAll(emailPattern, emails);
+    println("Found emails:", found[0], found[1]);
+    
+    string replaced = regex.replace("[0-9]+", "NUM", text);
+    println("Replace digits:", replaced);
+    
+    string csv = "apple,banana,cherry";
+    string[] parts = regex.split(",", csv);
+    println("Split:", parts[0], parts[1], parts[2]);
+    
+    println("StartsWith 'Hello':", regex.startsWith(text, "Hello"));
+    println("EndsWith '123':", regex.endsWith(text, "123"));
+    println("Contains 'World':", regex.contains(text, "World"));
+    
+    string[] words = ["foo", "bar", "baz"];
+    println("Join with '-':", regex.join("-", words));
+    
+    println("Repeat 'ab' 3 times:", regex.repeat("ab", 3));
+    
+    println();
+    println("=== timedate Module Tests ===");
+    
+    int epoch = timedate.now();
+    println("Current epoch:", epoch);
+    
+    int ms = timedate.nowMs();
+    println("Current ms:", ms);
+    
+    int mono = timedate.monotonicMs();
+    println("Monotonic ms:", mono);
+    
+    string timestamp = timedate.formatUtc(1704067200);
+    println("Formatted UTC 2024-01-01:", timestamp);
+    
+    int parsed = timedate.parseIso("2024-06-15T10:30:00Z");
+    println("Parsed epoch:", parsed);
+    
+    string today = timedate.todayUtc();
+    println("Today UTC:", today);
+    
+    string date = timedate.fromEpoch(1704067200);
+    println("Date from epoch:", date);
+    
+    println("Is valid date '2024-01-15':", timedate.isValidDate("2024-01-15"));
+    println("Is valid date 'invalid':", timedate.isValidDate("invalid"));
+    
+    string testDate = "2024-03-15";
+    println("Year:", timedate.year(testDate));
+    println("Month:", timedate.month(testDate));
+    println("Day:", timedate.day(testDate));
+    println("Weekday:", timedate.weekday(testDate));
+    
+    string futureDate = timedate.addDays(testDate, 10);
+    println("Add 10 days:", futureDate);
+    
+    int daysDiff = timedate.diffDays("2024-03-25", "2024-03-15");
+    println("Days between 2024-03-25 and 2024-03-15:", daysDiff);
+    
+    println("Is 2024 leap year:", timedate.isLeapYear(2024));
+    println("Is 2023 leap year:", timedate.isLeapYear(2023));
+    
+    println();
+    println("=== Const Binding Tests ===");
+    
+    const string constText = "immutable";
+    println("Const text upper:", regex.upper(constText));
+    
+    const int constEpoch = 1704067200;
+    println("Const epoch formatted:", timedate.formatUtc(constEpoch));
+    
+    println();
+    println("All tests completed successfully!");
+}

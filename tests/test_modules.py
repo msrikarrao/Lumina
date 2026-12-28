@@ -68,6 +68,81 @@ class ModuleTests(unittest.TestCase):
                 self.assertEqual(main([str(source_path)]), 0)
             self.assertEqual(output.getvalue(), "module:12 12 99 false false\n")
 
+    def test_module_class_members_and_inherited_members_win_over_globals(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "base.lum").write_text(
+                "const int count = 100; "
+                "class Parent { "
+                "private int count; "
+                "public Parent(int count) { this.count = count; } "
+                "public fn getCount() -> int { return count; } "
+                "}",
+                encoding="utf-8",
+            )
+            (root / "derived.lum").write_text(
+                "import base; "
+                "const int count = 999; "
+                "fn helper() -> int { return 888; } "
+                "class Child extends base.Parent { "
+                "public Child(int c) { super(c); } "
+                "public fn helper() -> int { return 7; } "
+                "public fn total() -> int { return getCount() + helper() + base.count; } "
+                "}",
+                encoding="utf-8",
+            )
+            source_path = root / "main.lum"
+            source_path.write_text(
+                "import derived; "
+                "fn main() -> void { "
+                "derived.Child c = new derived.Child(4); "
+                "int derived = derived.count; "
+                "println(derived, c.getCount(), c.total()); "
+                "}",
+                encoding="utf-8",
+            )
+            program = compile_program(
+                parse(source_path.read_text(encoding="utf-8")), source_path
+            )
+            output = io.StringIO()
+            VirtualMachine(stdout=output).run(program)
+            self.assertEqual(output.getvalue(), "999 4 111\n")
+
+    def test_transitive_import_change_invalidates_binary_cache_and_cli_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            leaf = root / "leaf.lum"
+            leaf.write_text("fn value() -> int { return 10; }", encoding="utf-8")
+            (root / "mid.lum").write_text(
+                "import leaf; fn value() -> int { return leaf.value() + 5; }",
+                encoding="utf-8",
+            )
+            entry = root / "main.lum"
+            entry.write_text(
+                "import mid; fn main() -> void { println(mid.value()); }",
+                encoding="utf-8",
+            )
+            first = io.StringIO()
+            with contextlib.redirect_stdout(first):
+                self.assertEqual(main([str(entry)]), 0)
+            self.assertEqual(first.getvalue(), "15\n")
+
+            for flag, marker in (
+                ("--tokens", "=== tokens:"),
+                ("--ast", "=== ast:"),
+                ("--bytecode", "=== bytecode:"),
+            ):
+                inspected = io.StringIO()
+                with contextlib.redirect_stdout(inspected):
+                    self.assertEqual(main([flag, str(entry), "--no-color"]), 0)
+                self.assertIn(marker, inspected.getvalue())
+
+            leaf.write_text("fn value() -> int { return 20; }", encoding="utf-8")
+            second = io.StringIO()
+            with contextlib.redirect_stdout(second):
+                self.assertEqual(main([str(entry)]), 0)
+            self.assertEqual(second.getvalue(), "25\n")
+
     def test_circular_file_imports_report_the_chain(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -420,6 +495,209 @@ class ModuleTests(unittest.TestCase):
             with self.subTest(source=source):
                 with self.assertRaises(SemanticError):
                     compile_program(parse(source))
+
+    def test_path_fs_and_json_require_explicit_imports(self) -> None:
+        cases = (
+            ('fn main() -> void { path.join("a", "b"); }', "module 'path' is not imported"),
+            ('fn main() -> void { fs.exists("a"); }', "module 'fs' is not imported"),
+            ('fn main() -> void { json.isValid("{}"); }', "module 'json' is not imported"),
+            (
+                'import json; class Box {} fn main() -> void { Box b = new Box(); json.stringify(b); }',
+                "expected JSON-serializable value, got Box",
+            ),
+            (
+                'import json; fn main() -> void { const string s = json.stringify(1); del s; }',
+                "cannot delete const variable 's'",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(SemanticError, expected):
+                    compile_program(parse(source))
+
+    def test_path_fs_and_json_round_trip_with_binary_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            escaped_root = str(root).replace("\\", "\\\\")
+            source_path = root / "modules_demo.lum"
+            source_path.write_text(
+                f"""
+                import path;
+                import fs;
+                import json;
+                import collections;
+                import array;
+                fn main() -> void {{
+                    string sub = path.join("{escaped_root}", "sub/../data");
+                    fs.mkdir(sub);
+                    string file = path.join(sub, "cfg.json");
+                    map cfg = collections.create();
+                    collections.put(cfg, "name", "lumina");
+                    collections.put(cfg, "empty", null);
+                    const string encoded = json.stringify(cfg);
+                    fs.writeText(file, encoded);
+                    string raw = fs.readText(file);
+                    map loaded = json.parseMap(raw);
+                    int[] nums = json.parseIntArray("[1,2,3]");
+                    string[] names = json.parseStringArray("[\\"a\\",\\"b\\"]");
+                    print(path.base(file), path.ext(file), path.hasExt(file, "json"), " ");
+                    println(
+                        fs.isFile(file),
+                        fs.isDir(sub),
+                        array.len(fs.listDir(sub)),
+                        json.isValid(raw),
+                        collections.get(loaded, "name"),
+                        json.parseInt("42"),
+                        json.parseFloat("2.5"),
+                        json.parseBool("true"),
+                        json.parseString("\\"ok\\""),
+                        nums,
+                        names,
+                        json.stringify(null)
+                    );
+                    del raw;
+                    println(fs.remove(file), fs.exists(file));
+                }}
+                """,
+                encoding="utf-8",
+            )
+            first = io.StringIO()
+            with contextlib.redirect_stdout(first):
+                self.assertEqual(main([str(source_path)]), 0)
+            expected = "cfg.json .json true true true 1 true lumina 42 2.5 true ok [1, 2, 3] [a, b] null\ntrue false\n"
+            self.assertEqual(first.getvalue(), expected)
+
+            second = io.StringIO()
+            with contextlib.redirect_stdout(second):
+                self.assertEqual(main([str(source_path)]), 0)
+            self.assertEqual(second.getvalue(), expected)
+
+    def test_path_fs_and_json_runtime_errors_are_clear_and_catchable(self) -> None:
+        cases = (
+            ('import path; fn main() -> void { path.join(null, "a"); }', "path.join cannot use null"),
+            ('import fs; fn main() -> void { fs.readText(null); }', "fs.readText cannot use null"),
+            ('import fs; fn main() -> void { fs.readText("missing_xyz.txt"); }', "fs.readText failed"),
+            ('import json; fn main() -> void { json.isValid(null); }', "json.isValid cannot use null"),
+            ('import json; fn main() -> void { json.parseInt("{bad}"); }', "json.parseInt invalid JSON"),
+            ('import json; fn main() -> void { json.parseInt("true"); }', "json.parseInt expected a JSON integer"),
+            ('import json; fn main() -> void { json.parseFloat("false"); }', "json.parseFloat expected a JSON number"),
+            ('import json; fn main() -> void { json.parseIntArray("[1,true]"); }', "json.parseIntArray expected a JSON integer array"),
+            (
+                'import json; import collections; fn main() -> void { '
+                'map m = json.parseMap("{\\"n\\":1}"); }',
+                "json.parseMap expected a JSON object with string or null values",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(LuminaRuntimeError, expected):
+                    execute(source)
+
+        with tempfile.TemporaryDirectory() as directory:
+            escaped = str(Path(directory)).replace("\\", "\\\\")
+            with self.assertRaisesRegex(LuminaRuntimeError, "fs.remove cannot remove directory"):
+                execute(f'import fs; fn main() -> void {{ fs.remove("{escaped}"); }}')
+
+        caught = execute(
+            'import json; fn main() -> void { try { json.parseInt("nope"); } '
+            'catch (string err) { println(err); } }'
+        )
+        self.assertIn("json.parseInt invalid JSON", caught)
+
+    def test_regex_text_time_and_date_require_explicit_imports(self) -> None:
+        cases = (
+            ('fn main() -> void { regex.test("a", "a"); }', "module 'regex' is not imported"),
+            ('fn main() -> void { text.trim(" a "); }', "module 'text' is not imported"),
+            ('fn main() -> void { time.now(); }', "module 'time' is not imported"),
+            ('fn main() -> void { date.isLeapYear(2024); }', "module 'date' is not imported"),
+            (
+                'import text; fn main() -> void { const string s = text.upper("hi"); del s; }',
+                "cannot delete const variable 's'",
+            ),
+            (
+                'import date; fn main() -> void { const string d = date.addDays("2026-01-01", 1); del d; }',
+                "cannot delete const variable 'd'",
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(SemanticError, expected):
+                    compile_program(parse(source))
+
+    def test_regex_text_time_and_date_round_trip_with_binary_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "rt_td.lum"
+            source_path.write_text(
+                """
+                import regex;
+                import text;
+                import time;
+                import date;
+                fn main() -> void {
+                    string cleaned = text.trim("  Lumina 2026-12-28  ");
+                    string[] digits = regex.findAll("[0-9]+", cleaned);
+                    string joined = text.join("-", digits);
+                    int ts = time.parseIso("2026-12-28T00:00:00Z");
+                    const string formatted = time.formatUtc(ts);
+                    string nextDay = date.addDays(date.fromEpoch(ts), 4);
+                    print(regex.match("[0-9]+-[0-9]+-[0-9]+", joined), " ");
+                    println(
+                        regex.replace("[0-9]+", "X", cleaned),
+                        text.lower(text.repeat("ab", 2)),
+                        text.startsWith(cleaned, "Lumina"),
+                        text.endsWith(cleaned, "28"),
+                        text.contains(cleaned, "2026"),
+                        text.split("a,b,c", ","),
+                        formatted,
+                        date.year(nextDay),
+                        date.month(nextDay),
+                        date.day(nextDay),
+                        date.diffDays(nextDay, "2026-12-28"),
+                        date.isLeapYear(2024),
+                        date.isValid("2026-02-29")
+                    );
+                    del nextDay;
+                }
+                """,
+                encoding="utf-8",
+            )
+            expected = (
+                "true Lumina X-X-X abab true true true [a, b, c] "
+                "2026-12-28T00:00:00Z 2027 1 1 4 true false\n"
+            )
+            first = io.StringIO()
+            with contextlib.redirect_stdout(first):
+                self.assertEqual(main([str(source_path)]), 0)
+            self.assertEqual(first.getvalue(), expected)
+
+            second = io.StringIO()
+            with contextlib.redirect_stdout(second):
+                self.assertEqual(main([str(source_path)]), 0)
+            self.assertEqual(second.getvalue(), expected)
+
+    def test_regex_text_time_and_date_runtime_errors_are_clear_and_catchable(self) -> None:
+        cases = (
+            ('import regex; fn main() -> void { regex.test("[unclosed", "a"); }', "regex.test invalid regex"),
+            ('import regex; fn main() -> void { regex.find(null, "a"); }', "regex.find cannot use null"),
+            ('import text; fn main() -> void { text.split("abc", ""); }', "text.split separator cannot be empty"),
+            ('import text; fn main() -> void { text.repeat("x", -1); }', "text.repeat count cannot be negative"),
+            ('import text; fn main() -> void { text.trim(null); }', "text.trim cannot use null"),
+            ('import time; fn main() -> void { time.parseIso("not-a-time"); }', "time.parseIso invalid timestamp"),
+            ('import time; fn main() -> void { time.parseIso(null); }', "time.parseIso cannot use null"),
+            ('import date; fn main() -> void { date.addDays("2026-13-01", 1); }', "date.addDays invalid date"),
+            ('import date; fn main() -> void { date.isValid(null); }', "date.isValid cannot use null"),
+            ('import date; fn main() -> void { date.isLeapYear(0); }', "date.isLeapYear year out of range"),
+        )
+        for source, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(LuminaRuntimeError, expected):
+                    execute(source)
+
+        caught = execute(
+            'import regex; fn main() -> void { try { regex.match("(", "x"); } '
+            'catch (string err) { println(err); } }'
+        )
+        self.assertIn("regex.match invalid regex", caught)
 
     def test_file_failures_are_reported_as_runtime_errors(self) -> None:
         with self.assertRaisesRegex(LuminaRuntimeError, "io.readFile failed"):

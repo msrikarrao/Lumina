@@ -1,0 +1,7 @@
+int x = 10;
+println("x:", x);
+int y = "bad";
+println("Should not reach here");
+int z = 20;
+println("z:", z);
+:quit

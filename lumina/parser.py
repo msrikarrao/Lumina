@@ -41,6 +41,7 @@ from lumina.ast import (
     TernaryExpr,
     ThisExpr,
     TopLevel,
+    TryStmt,
     TypeRef,
     UnaryExpr,
     VarDecl,
@@ -399,6 +400,8 @@ class Parser:
             return self._while_statement()
         if self.stream.match(TokenType.SWITCH):
             return self._switch_statement()
+        if self.stream.match(TokenType.TRY):
+            return self._try_statement()
         if self.stream.match(TokenType.FOR):
             return self._for_statement()
         if self.stream.match(TokenType.BREAK):
@@ -457,6 +460,30 @@ class Parser:
         return WhileStmt(
             condition,
             self._statement(),
+            line=start.line,
+            column=start.column,
+        )
+
+    def _try_statement(self) -> TryStmt:
+        start = self.stream.previous()
+        self.stream.consume(TokenType.LEFT_BRACE, "expected '{' after 'try'")
+        tryBlock = self._block_after_open()
+        self.stream.consume(TokenType.CATCH, "expected 'catch' after try block")
+        self.stream.consume(TokenType.LEFT_PAREN, "expected '(' after 'catch'")
+        isConst = self.stream.match(TokenType.CONST)
+        errorType = self._type_ref()
+        errorName = self.stream.consume(
+            TokenType.IDENTIFIER, "expected error variable name in catch"
+        ).lexeme
+        self.stream.consume(TokenType.RIGHT_PAREN, "expected ')' after catch binding")
+        self.stream.consume(TokenType.LEFT_BRACE, "expected '{' before catch block")
+        catchBlock = self._block_after_open()
+        return TryStmt(
+            tryBlock,
+            errorType,
+            errorName,
+            catchBlock,
+            isConst,
             line=start.line,
             column=start.column,
         )

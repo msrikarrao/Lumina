@@ -1,0 +1,19 @@
+import collections;
+import collectionsmap;
+
+fn main() -> void {
+    println("Test keys/values");
+    map data = collectionsmap.create();
+    collectionsmap.set(data, "a", "1");
+    collectionsmap.set(data, "b", "2");
+    
+    println("Getting keys");
+    string[] keys = collectionsmap.keys(data);
+    println("Got keys, len:", array.len(keys));
+    
+    println("Getting values");
+    string[] values = collectionsmap.values(data);
+    println("Got values, len:", array.len(values));
+    
+    println("Done");
+}

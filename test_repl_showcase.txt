@@ -1,0 +1,32 @@
+println("=== Lumina REPL Demo ===");
+int x = 100;
+println("Variable x:", x);
+x += 50;
+println("After x += 50:", x);
+fn factorial(int n) -> int {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+int result = factorial(5);
+println("factorial(5):", result);
+class Account {
+    public int balance;
+    public Account(int initial) {
+        this.balance = initial;
+    }
+    public fn deposit(int amount) -> void {
+        balance += amount;
+    }
+}
+Account acc = new Account(1000);
+println("Initial balance:", acc.balance);
+acc.deposit(250);
+println("After deposit:", acc.balance);
+const int locked = 42;
+println("Const value:", locked);
+int[] nums = [10, 20, 30];
+nums[1] += 5;
+println("Array element:", nums[1]);
+:quit

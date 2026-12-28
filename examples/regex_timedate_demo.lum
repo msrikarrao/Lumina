@@ -1,0 +1,91 @@
+import regex;
+import timedate;
+
+fn processLog(string logLine) -> void {
+    string timestampPattern = "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}";
+    
+    if (regex.test(timestampPattern, logLine)) {
+        string timestamp = regex.find(timestampPattern, logLine);
+        println("Found timestamp:", timestamp);
+        
+        int epoch = timedate.parseIso(timestamp + "Z");
+        string date = timedate.fromEpoch(epoch);
+        println("Date:", date);
+    }
+}
+
+fn formatReport(string[] entries) -> string {
+    string header = regex.upper("monthly report");
+    string separator = regex.repeat("-", 40);
+    
+    string today = timedate.todayUtc();
+    int year = timedate.year(today);
+    int month = timedate.month(today);
+    
+    string[] lines = [header, separator];
+    string joined = regex.join("\n", lines);
+    
+    return joined;
+}
+
+fn main() -> void {
+    println("=== Log Processing Demo ===");
+    string log = "ERROR 2024-06-15T14:30:00 Database connection failed";
+    processLog(log);
+    
+    println();
+    println("=== Text Processing ===");
+    
+    string text = "  Hello World  ";
+    string cleaned = regex.trim(text);
+    println("Trimmed:", cleaned);
+    
+    string lower = regex.lower(cleaned);
+    println("Lower:", lower);
+    
+    string[] words = regex.split(" ", lower);
+    println("Word count:", words[0], words[1]);
+    
+    println();
+    println("=== Date Calculations ===");
+    
+    string startDate = "2024-01-01";
+    string endDate = "2024-12-31";
+    int days = timedate.diffDays(endDate, startDate);
+    println("Days in 2024:", days);
+    
+    string futureDate = timedate.addDays(startDate, 90);
+    println("90 days after", startDate, "is", futureDate);
+    
+    println();
+    println("=== Pattern Matching ===");
+    
+    string email = "user@example.com";
+    string emailPattern = "^[a-z]+@[a-z]+\\.[a-z]+$";
+    
+    if (regex.match(emailPattern, email)) {
+        println("Valid email:", email);
+    } else {
+        println("Invalid email:", email);
+    }
+    
+    println();
+    println("=== Variable Cleanup with del ===");
+    
+    string tempPattern = "[0-9]+";
+    string tempText = "abc123def456";
+    string[] numbers = regex.findAll(tempPattern, tempText);
+    println("Found numbers:", numbers[0], numbers[1]);
+    
+    del tempPattern;
+    del tempText;
+    del numbers;
+    
+    println("Variables cleaned up successfully");
+    
+    println();
+    println("=== Report Generation ===");
+    string[] data = ["Item1", "Item2", "Item3"];
+    string report = formatReport(data);
+    println(report);
+}

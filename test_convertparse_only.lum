@@ -1,0 +1,25 @@
+import convertparse;
+
+fn main() -> void {
+    println("1. toInt");
+    int parsed = convertparse.toInt("42");
+    println("Parsed:", parsed);
+    
+    println("2. toFloat");
+    float f = convertparse.toFloat("3.14");
+    println("Float:", f);
+    
+    println("3. toBool");
+    bool b = convertparse.toBool("true");
+    println("Bool:", b);
+    
+    println("4. toString");
+    string s = convertparse.toString(100);
+    println("String:", s);
+    
+    println("5. isInt");
+    bool valid = convertparse.isInt("123");
+    println("Is int:", valid);
+    
+    println("Done");
+}

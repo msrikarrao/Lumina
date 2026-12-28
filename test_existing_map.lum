@@ -1,0 +1,11 @@
+import collections;
+
+fn main() -> void {
+    println("Test 1");
+    map data = collections.create();
+    println("Test 2");
+    collections.put(data, "key", "value");
+    println("Test 3");
+    string val = collections.get(data, "key");
+    println("Value:", val);
+}

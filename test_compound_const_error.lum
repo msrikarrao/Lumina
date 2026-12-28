@@ -1,0 +1,5 @@
+fn main() -> void {
+    const int locked = 42;
+    locked += 10;
+    println("Value:", locked);
+}

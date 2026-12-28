@@ -1,0 +1,14 @@
+fn main() -> void {
+    int x = 10;
+    x += 5;
+    println("x after += 5:", x);
+    
+    x -= 3;
+    println("x after -= 3:", x);
+    
+    x *= 2;
+    println("x after *= 2:", x);
+    
+    x /= 4;
+    println("x after /= 4:", x);
+}

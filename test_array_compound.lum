@@ -1,0 +1,5 @@
+fn main() -> void {
+    int[] nums = [10, 20, 30];
+    nums[1] += 5;
+    println("Result:", nums[1]);
+}

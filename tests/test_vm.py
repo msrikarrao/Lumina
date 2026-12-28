@@ -9,8 +9,10 @@ import unittest
 from pathlib import Path
 
 from lumina.bytecode import Op, compile_program, format_bytecode
+from lumina.cache import cache_path
 from lumina.cli import main
 from lumina.parser import parse
+from lumina.semantic import SemanticError
 from lumina.vm import LuminaRuntimeError, VirtualMachine
 
 
@@ -346,6 +348,115 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(main([str(source_path), "--bytecode"]), 0)
             self.assertIn("Chunk main", output.getvalue())
             self.assertIn("JUMP_IF_FALSE", output.getvalue())
+
+    def test_try_catch_handles_runtime_errors_and_unwinds_frames(self) -> None:
+        source = """
+        import io;
+        class Box {
+            public int value;
+            public Box(int value) { this.value = value; }
+            public fn get() -> int { return value; }
+        }
+        fn boom(int mode) -> int {
+            Box empty = null;
+            int[] nums = [10, 20];
+            if (mode == 1) return empty.value;
+            if (mode == 2) return nums[5];
+            if (mode == 3) return 10 / 0;
+            io.readFile("___lumina_missing_file_xyz___.txt");
+            return 0;
+        }
+        fn safeCall(int mode) -> string {
+            try {
+                int v = boom(mode);
+                return string(v);
+            } catch (string err) {
+                return err;
+            }
+        }
+        fn main() -> void {
+            print("null=");
+            println(safeCall(1));
+            print("oob=");
+            println(safeCall(2));
+            print("div=");
+            println(safeCall(3));
+            print("io=");
+            println(safeCall(4));
+        }
+        """
+        output, _ = execute(source)
+        self.assertIn("null=cannot access field 'value' on null", output)
+        self.assertIn("oob=array index 5 out of bounds for length 2", output)
+        self.assertIn("div=division by zero", output)
+        self.assertIn("io=io.readFile failed", output)
+
+    def test_nested_try_catch_preserves_caller_stack_and_caches_handlers(self) -> None:
+        source = """
+        fn innerSafe() -> string {
+            try {
+                try {
+                    int x = 1 / 0;
+                    return string(x);
+                } catch (string innerErr) {
+                    int[] arr = [1];
+                    return string(arr[9]);
+                }
+            } catch (string outerErr) {
+                return outerErr;
+            }
+        }
+        fn main() -> void {
+            println("prefix", innerSafe());
+        }
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "nested_try.lum"
+            source_path.write_text(source, encoding="utf-8")
+            first = io.StringIO()
+            with contextlib.redirect_stdout(first):
+                self.assertEqual(main([str(source_path)]), 0)
+            self.assertEqual(
+                first.getvalue(), "prefix array index 9 out of bounds for length 1\n"
+            )
+            self.assertTrue(cache_path(source_path).is_file())
+
+            second = io.StringIO()
+            with contextlib.redirect_stdout(second):
+                self.assertEqual(main([str(source_path)]), 0)
+            self.assertEqual(second.getvalue(), first.getvalue())
+
+            bytecode_out = io.StringIO()
+            with contextlib.redirect_stdout(bytecode_out):
+                self.assertEqual(main(["--bytecode", str(source_path), "--no-color"]), 0)
+            self.assertIn("Handlers:", bytecode_out.getvalue())
+
+    def test_try_catch_semantic_rules_and_uncaught_propagation(self) -> None:
+        invalid_cases = (
+            (
+                "fn main() -> void { try { int x = 1; } catch (int err) {} }",
+                "expected string, got int",
+            ),
+            (
+                "fn main() -> void { try { int x = 1; } catch (const string err) { del err; } }",
+                "cannot delete const variable 'err'",
+            ),
+            (
+                "class Foo { private int x; public fn bad() -> void { "
+                "try { int y = this.x; } catch (string err) {} } }",
+                "'this' is only valid inside a constructor",
+            ),
+        )
+        for source, expected in invalid_cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(SemanticError, expected):
+                    compile_program(parse(source))
+
+        with self.assertRaisesRegex(LuminaRuntimeError, "division by zero"):
+            execute(
+                "fn main() -> void { try { int x = 1; } catch (string err) {} "
+                "println(1 / 0); }"
+            )
 
     def test_reports_compile_errors_to_stderr(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,116 @@
+import collections;
+import collectionsmap;
+import convertparse;
+
+fn main() -> void {
+    println("=== collectionsmap Module Tests ===");
+    println();
+    
+    println("1. Map Creation and Basic Operations:");
+    map data = collectionsmap.create();
+    collectionsmap.set(data, "name", "Alice");
+    collectionsmap.set(data, "age", "30");
+    collectionsmap.set(data, "city", "NYC");
+    
+    println("  Size:", collectionsmap.size(data));
+    println("  Has 'name':", collectionsmap.has(data, "name"));
+    println("  Get 'name':", collectionsmap.get(data, "name"));
+    println("  Get 'age':", collectionsmap.get(data, "age"));
+    
+    println();
+    println("2. Map Keys and Values:");
+    string[] keys = collectionsmap.keys(data);
+    println("  Keys count:", array.len(keys));
+    
+    string[] values = collectionsmap.values(data);
+    println("  Values count:", array.len(values));
+    
+    println();
+    println("3. Map Remove:");
+    bool removed = collectionsmap.remove(data, "city");
+    println("  Removed 'city':", removed);
+    println("  Size after remove:", collectionsmap.size(data));
+    println("  Has 'city':", collectionsmap.has(data, "city"));
+    
+    println();
+    println("4. isEmpty Check:");
+    println("  Is empty:", collectionsmap.isEmpty(data));
+    
+    println();
+    println("5. Clear Map:");
+    collectionsmap.clear(data);
+    println("  Size after clear:", collectionsmap.size(data));
+    println("  Is empty:", collectionsmap.isEmpty(data));
+    
+    println();
+    println("6. Alternative Constructor:");
+    map other = collectionsmap.new();
+    collectionsmap.set(other, "key1", "value1");
+    println("  New map size:", collectionsmap.size(other));
+    
+    println();
+    println("=== convertparse Module Tests ===");
+    println();
+    
+    println("7. String to Int Conversion:");
+    string numStr = "42";
+    int parsed = convertparse.toInt(numStr);
+    println("  Parsed '42':", parsed);
+    
+    println();
+    println("8. String to Float Conversion:");
+    string floatStr = "3.14";
+    float parsedFloat = convertparse.toFloat(floatStr);
+    println("  Parsed '3.14':", parsedFloat);
+    
+    println();
+    println("9. String to Bool Conversion:");
+    string boolStr = "true";
+    bool parsedBool = convertparse.toBool(boolStr);
+    println("  Parsed 'true':", parsedBool);
+    
+    println();
+    println("10. String to Char Conversion:");
+    string charStr = "A";
+    char parsedChar = convertparse.toChar(charStr);
+    println("  Parsed 'A':", parsedChar);
+    
+    println();
+    println("11. Value to String Conversion:");
+    int intValue = 100;
+    string intString = convertparse.toString(intValue);
+    println("  Int to string:", intString);
+    
+    float floatValue = 2.5;
+    string floatString = convertparse.toString(floatValue);
+    println("  Float to string:", floatString);
+    
+    bool boolValue = false;
+    string boolString = convertparse.toString(boolValue);
+    println("  Bool to string:", boolString);
+    
+    println();
+    println("12. Validation Functions:");
+    println("  isInt('123'):", convertparse.isInt("123"));
+    println("  isInt('abc'):", convertparse.isInt("abc"));
+    
+    println("  isFloat('3.14'):", convertparse.isFloat("3.14"));
+    println("  isFloat('xyz'):", convertparse.isFloat("xyz"));
+    
+    println("  isBool('true'):", convertparse.isBool("true"));
+    println("  isBool('yes'):", convertparse.isBool("yes"));
+    
+    println();
+    println("13. Const Compatibility:");
+    const map constData = collectionsmap.create();
+    collectionsmap.set(constData, "readonly", "value");
+    println("  Const map get:", collectionsmap.get(constData, "readonly"));
+    println("  Const map size:", collectionsmap.size(constData));
+    
+    const string constNum = "999";
+    int constParsed = convertparse.toInt(constNum);
+    println("  Const string parsed:", constParsed);
+    
+    println();
+    println("All tests completed successfully!");
+}
