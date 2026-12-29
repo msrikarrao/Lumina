@@ -1,0 +1,10 @@
+import tensor;
+fn main() -> void{
+    tensor a = tensor.reshape(tensor.fromArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 2, 3);
+    tensor b = tensor.reshape(tensor.fromArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 3, 2);
+    tensor c = tensor.matmul(a, b);
+    println(tensor.shape(c));
+    println(c);
+    tensor d = tensor.reshape(a, 3, 2);
+    println(tensor.shape(d));
+}

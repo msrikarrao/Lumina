@@ -51,13 +51,15 @@ from lumina.ast import (
 )
 
 _VALUE_TYPES = {"int", "float", "bool", "char", "string"}
-_REFERENCE_TYPES = {"map"}
+_REFERENCE_TYPES = {"map", "tensor"}
 _ALL_TYPES = _VALUE_TYPES | _REFERENCE_TYPES | {"void"}
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
 _ALWAYS_RESERVED_MODULES = {
     "math",
-    "io",
+    "tensor",
+    "ml",
+    "nn",    "io",
     "String",
     "array",
     "collections",
@@ -310,6 +312,39 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
         "addDays": (NativeSignature(("string", "int"), "string"),),
         "diffDays": (NativeSignature(("string", "string"), "int"),),
         "isLeapYear": (NativeSignature(("int",), "bool"),),
+    },
+    "tensor": {
+        "fromArray": (NativeSignature(("float[]",), "tensor"),),
+        "ones": (NativeSignature(("int", "int"), "tensor"),),
+        "zeros": (NativeSignature(("int", "int"), "tensor"),),
+        "reshape": (NativeSignature(("tensor", "int", "int"), "tensor"),),
+        "add": (NativeSignature(("tensor", "tensor"), "tensor"),),
+        "matmul": (NativeSignature(("tensor", "tensor"), "tensor"),),
+        "relu": (NativeSignature(("tensor",), "tensor"),),
+        "sigmoid": (NativeSignature(("tensor",), "tensor"),),
+        "tanh": (NativeSignature(("tensor",), "tensor"),),
+        "flatten": (NativeSignature(("tensor",), "tensor"),),
+        "sum": (NativeSignature(("tensor",), "float"),),
+        "mean": (NativeSignature(("tensor",), "float"),),
+        "shape": (NativeSignature(("tensor",), "int[]"),),
+        "get": (NativeSignature(("tensor", "int"), "float"),),
+        "set": (NativeSignature(("tensor", "int", "float"), "void"),),
+    },
+    "ml": {
+        "sigmoid": (NativeSignature(("tensor",), "tensor"),),
+        "relu": (NativeSignature(("tensor",), "tensor"),),
+        "tanh": (NativeSignature(("tensor",), "tensor"),),
+    },
+    "nn": {
+        "dense": (NativeSignature(("tensor", "int", "int"), "tensor"),),
+        "softmax": (NativeSignature(("tensor",), "tensor"),),
+        "lossMSE": (NativeSignature(("tensor", "tensor"), "float"),),
+    },
+    "ml": {
+        "linearFit": (
+            NativeSignature(("tensor", "tensor"), "tensor"),
+        ),
+        "linearPredict": (NativeSignature(("tensor", "tensor"), "tensor"),),
     },
 }
 
@@ -857,8 +892,16 @@ class SemanticAnalyzer:
                 declaration,
             )
         symbol: VariableSymbol
+        initializer_shape: tuple[int, ...] | None = None
+        if declaration.initializer is not None and type_name == "tensor":
+            initializer_shape = self._infer_tensor_shape(declaration.initializer)
+        effective_type = (
+            self._annotate_tensor("tensor", initializer_shape)
+            if initializer_shape is not None
+            else type_name
+        )
         if not already_declared:
-            symbol = self._new_symbol(type_name, declaration.is_const)
+            symbol = self._new_symbol(effective_type, declaration.is_const)
             self._declare_local(declaration.name, symbol, declaration)
         else:
             symbol = self.scopes[0][declaration.name]
@@ -869,7 +912,7 @@ class SemanticAnalyzer:
                 declaration.initializer, expected_type=type_name
             )
             self._require_assignable(
-                type_name,
+                effective_type,
                 actual_type,
                 f"initializer for {declaration.name!r}",
                 declaration.initializer,
@@ -1578,6 +1621,25 @@ class SemanticAnalyzer:
                     expression.target,
                 )
             value_type = self._expression_type(expression.value)
+            if (
+                symbol.type_name.startswith("tensor[")
+                and not value_type.startswith("tensor[")
+            ):
+                self._type_mismatch(
+                    symbol.type_name,
+                    value_type,
+                    f"assignment to {expression.target.name!r}",
+                    expression.value,
+                )
+            if symbol.type_name.startswith("tensor[") and value_type.startswith("tensor["):
+                expected_shape = self._tensor_shape_from_type(symbol.type_name)
+                value_shape = self._tensor_shape_from_type(value_type)
+                if expected_shape is not None and value_shape is not None and expected_shape != value_shape:
+                    self._fail(
+                        "SEM004",
+                        f"cannot assign tensor{value_shape} to {expression.target.name!r} of tensor{expected_shape}",
+                        expression.value,
+                    )
             self._require_assignable(
                 symbol.type_name,
                 value_type,
@@ -2033,6 +2095,10 @@ class SemanticAnalyzer:
                 "argument to json.stringify",
                 arguments[0],
             )
+        if module_name in {"tensor", "ml", "nn"}:
+            return self._tensor_call_type(
+                module_name, member.name, arguments, call
+            )
         overloads = module.get(member.name)
         if overloads is None:
             self._fail(
@@ -2086,6 +2152,315 @@ class SemanticAnalyzer:
             f"arguments to {module_name}.{member.name}",
             call,
         )
+
+    def _tensor_call_type(
+        self,
+        module_name: str,
+        member: str,
+        arguments: list[Expr],
+        call: CallExpr,
+    ) -> str:
+        if module_name == "tensor" and member == "reshape" and len(arguments) >= 3:
+            shape = self._infer_constant_shape(arguments[1:])
+            source_shape = self._infer_tensor_shape(arguments[0])
+            if shape is not None and source_shape is not None:
+                if self._tensor_element_count(shape) != self._tensor_element_count(source_shape):
+                    self._fail(
+                        "SEM004",
+                        f"tensor.reshape size mismatch: {source_shape} cannot reshape to {shape}",
+                        call,
+                    )
+            return self._annotate_tensor("tensor", shape)
+        if module_name == "nn" and member == "dense":
+            if len(arguments) != 3:
+                self._fail(
+                    "SEM004",
+                    f"nn.dense expects 3 argument(s), got {len(arguments)}",
+                    call,
+                )
+            input_type = self._expression_type(arguments[0])
+            self._require_assignable(
+                "tensor",
+                input_type,
+                "argument 1 to nn.dense",
+                arguments[0],
+            )
+            units_type = self._expression_type(arguments[1])
+            in_features_type = self._expression_type(arguments[2])
+            if units_type != "int":
+                self._type_mismatch("int", units_type, "argument 2 to nn.dense", arguments[1])
+            if in_features_type != "int":
+                self._type_mismatch("int", in_features_type, "argument 3 to nn.dense", arguments[2])
+            units = self._constant_int(arguments[1])
+            in_features = self._constant_int(arguments[2])
+            if units is not None and in_features is not None:
+                input_shape = self._infer_tensor_shape(arguments[0])
+                if input_shape is not None and (
+                    len(input_shape) != 1 or input_shape[0] != in_features
+                ):
+                    self._fail(
+                        "SEM004",
+                        f"nn.dense expects input of shape [{in_features}], got {input_shape}",
+                        arguments[0],
+                    )
+            return self._annotate_tensor("tensor", (units,) if units is not None else None)
+        overloads = _MODULE_SIGNATURES[module_name].get(member)
+        if overloads is None:
+            self._fail("SEM004", f"unknown function {module_name}.{member}", call)
+        arity_matches = [
+            signature
+            for signature in overloads
+            if len(signature.parameter_types) == len(arguments)
+        ]
+        if not arity_matches:
+            counts = sorted({len(signature.parameter_types) for signature in overloads})
+            self._fail(
+                "SEM004",
+                f"{module_name}.{member} expects "
+                + " or ".join(str(count) for count in counts)
+                + f" argument(s), got {len(arguments)}",
+                call,
+            )
+        expected_types = (
+            arity_matches[0].parameter_types
+            if len(arity_matches) == 1
+            else (None,) * len(arguments)
+        )
+        argument_types = [
+            self._expression_type(argument, expected_type=expected_type)
+            for argument, expected_type in zip(arguments, expected_types)
+        ]
+        for signature in arity_matches:
+            if all(
+                expected == actual
+                or (self._is_reference_type(expected) and actual == "null")
+                or (self._is_tensor_type(expected) and self._is_tensor_type(actual))
+                for expected, actual in zip(signature.parameter_types, argument_types)
+            ):
+                self._check_tensor_operands(
+                    module_name, member, arguments, signature, call
+                )
+                return self._annotate_tensor_return(
+                    module_name, member, arguments, signature
+                )
+        expected = " or ".join(
+            "(" + ", ".join(signature.parameter_types) + ")"
+            for signature in arity_matches
+        )
+        actual = "(" + ", ".join(argument_types) + ")"
+        self._type_mismatch(
+            expected,
+            actual,
+            f"arguments to {module_name}.{member}",
+            call,
+        )
+
+    def _annotate_tensor_return(
+        self,
+        module_name: str,
+        member: str,
+        arguments: list[Expr],
+        signature: NativeSignature,
+    ) -> str:
+        if signature.return_type != "tensor":
+            return signature.return_type
+        if member == "reshape":
+            shape = self._infer_constant_shape(arguments[1:])
+            if shape is not None:
+                return self._annotate_tensor("tensor", shape)
+            return "tensor"
+        if member == "flatten":
+            inner = self._infer_tensor_shape(arguments[0])
+            if inner is not None:
+                return self._annotate_tensor("tensor", (self._tensor_element_count(inner),))
+            return "tensor"
+        if member in {"relu", "sigmoid", "tanh"}:
+            inner = self._infer_tensor_shape(arguments[0])
+            return self._annotate_tensor("tensor", inner)
+        if member == "add":
+            left = self._infer_tensor_shape(arguments[0])
+            return self._annotate_tensor("tensor", left)
+        if member == "matmul":
+            left = self._infer_tensor_shape(arguments[0])
+            right = self._infer_tensor_shape(arguments[1])
+            if left is not None and right is not None:
+                return self._annotate_tensor(
+                    "tensor", list(left[:-1]) + [right[-1]]
+                )
+            return "tensor"
+        if member == "ones" or member == "zeros":
+            shape = self._infer_constant_shape(arguments[:2])
+            return self._annotate_tensor("tensor", shape)
+        if member == "fromArray":
+            length = self._array_literal_length(arguments[0])
+            return self._annotate_tensor("tensor", (length,) if length is not None else None)
+        return "tensor"
+
+    def _check_tensor_operands(
+        self,
+        module_name: str,
+        member: str,
+        arguments: list[Expr],
+        signature: NativeSignature,
+        call: CallExpr,
+    ) -> None:
+        def _is_tensor_type(self, type_name: str) -> bool:
+            return type_name == "tensor" or self._tensor_shape_from_type(type_name) is not None
+
+        for index, (argument, expected_type) in enumerate(
+            zip(arguments, signature.parameter_types), start=1
+        ):
+            if expected_type == "tensor":
+                root_name = self._root_variable_name(argument)
+                symbol = (
+                    self._find_variable(root_name) if root_name is not None else None
+                )
+                if symbol is not None and symbol.is_const:
+                    if member in {"set"}:
+                        self._fail(
+                            "SEM003",
+                            f"cannot modify const tensor {root_name!r}",
+                            argument,
+                        )
+                actual = self._expression_type(argument)
+                if not self._is_tensor_type(actual):
+                    self._type_mismatch(
+                        "tensor", actual, f"argument {index} to {module_name}.{member}", argument
+                    )
+        if member == "matmul" and len(arguments) == 2:
+            left_shape = self._infer_tensor_shape(arguments[0])
+            right_shape = self._infer_tensor_shape(arguments[1])
+            if left_shape is not None and right_shape is not None:
+                if len(left_shape) != len(right_shape):
+                    self._fail(
+                        "SEM004",
+                        f"tensor.matmul expects matching ranks, got {left_shape} and {right_shape}",
+                        call,
+                    )
+                if len(left_shape) > 2:
+                    for axis in range(len(left_shape) - 2):
+                        if left_shape[axis] != right_shape[axis]:
+                            self._fail(
+                                "SEM004",
+                                f"tensor.matmul batch shape mismatch: {left_shape} and {right_shape}",
+                                call,
+                            )
+                if left_shape[-1] != right_shape[-2]:
+                    self._fail(
+                        "SEM004",
+                        f"tensor.matmul shape mismatch: {left_shape} and {right_shape}",
+                        call,
+                    )
+        if member == "reshape":
+            if len(arguments) < 3:
+                return
+            shape = self._infer_constant_shape(arguments[1:])
+            source_shape = self._infer_tensor_shape(arguments[0])
+            if shape is not None and source_shape is not None:
+                if self._tensor_element_count(shape) != self._tensor_element_count(source_shape):
+                    self._fail(
+                        "SEM004",
+                        f"tensor.reshape size mismatch: {source_shape} cannot reshape to {shape}",
+                        call,
+                    )
+
+    def _infer_tensor_shape(self, expression: Expr) -> tuple[int, ...] | None:
+        if isinstance(expression, NameExpr):
+            symbol = self._find_variable(expression.name)
+            if symbol is not None:
+                return self._tensor_shape_from_type(symbol.type_name)
+            return None
+        if isinstance(expression, CallExpr) and isinstance(expression.callee, MemberExpr):
+            module_name = (
+                expression.callee.object.name
+                if isinstance(expression.callee.object, NameExpr)
+                else None
+            )
+            member = expression.callee.name
+            if module_name == "tensor" and member in {"ones", "zeros"}:
+                dims = self._infer_constant_shape(expression.arguments[:2])
+                if dims is not None:
+                    return dims
+            if module_name == "tensor" and member == "reshape":
+                source_shape = self._infer_tensor_shape(expression.arguments[0])
+                shape = self._infer_constant_shape(expression.arguments[1:])
+                if source_shape is not None and shape is not None:
+                    if self._tensor_element_count(shape) != self._tensor_element_count(source_shape):
+                        self._fail(
+                            "SEM004",
+                            f"tensor.reshape size mismatch: {source_shape} cannot reshape to {shape}",
+                            expression,
+                        )
+                    return shape
+                return shape
+            if module_name == "tensor" and member == "fromArray":
+                length = self._array_literal_length(expression.arguments[0])
+                return (length,) if length is not None else None
+            if module_name == "tensor" and member == "flatten":
+                inner = self._infer_tensor_shape(expression.arguments[0])
+                return (self._tensor_element_count(inner),) if inner is not None else None
+            if module_name in {"tensor", "ml"} and member in {"relu", "sigmoid", "tanh"}:
+                inner = self._infer_tensor_shape(expression.arguments[0])
+                return inner
+            if module_name == "nn" and member == "dense":
+                units = self._constant_int(expression.arguments[1])
+                return (units,) if units is not None else None
+            if module_name == "tensor" and member == "add":
+                left = self._infer_tensor_shape(expression.arguments[0])
+                right = self._infer_tensor_shape(expression.arguments[1])
+                if left is not None and right is not None and left == right:
+                    return left
+                return None
+        if isinstance(expression, ArrayLiteralExpr):
+            return (len(expression.elements),)
+        return None
+
+    def _tensor_shape_from_type(self, type_name: str) -> tuple[int, ...] | None:
+        if not type_name.startswith("tensor["):
+            return None
+        body = type_name[len("tensor["):-1]
+        try:
+            return tuple(int(part) for part in body.split(","))
+        except ValueError:
+            return None
+
+    def _annotate_tensor(self, type_name: str, shape: tuple[int, ...] | None) -> str:
+        if shape is None:
+            return type_name
+        return "tensor[" + ",".join(str(dim) for dim in shape) + "]"
+
+    def _infer_constant_shape(
+        self, expressions: list[Expr]
+    ) -> tuple[int, ...] | None:
+        dims: list[int] = []
+        for expression in expressions:
+            value = self._constant_int(expression)
+            if value is None:
+                return None
+            if value <= 0:
+                self._fail(
+                    "SEM004",
+                    f"tensor dimensions must be positive, got {value}",
+                    expression,
+                )
+            dims.append(value)
+        return tuple(dims)
+
+    def _constant_int(self, expression: Expr) -> int | None:
+        if isinstance(expression, LiteralExpr) and type(expression.value) is int:
+            return expression.value
+        return None
+
+    def _tensor_element_count(self, shape: tuple[int, ...]) -> int:
+        total = 1
+        for dimension in shape:
+            total *= dimension
+        return total
+
+    def _array_literal_length(self, expression: Expr) -> int | None:
+        if isinstance(expression, ArrayLiteralExpr):
+            return len(expression.elements)
+        return None
 
     def _check_method_call(
         self,
@@ -2276,6 +2651,7 @@ class SemanticAnalyzer:
         if (
             expected == actual
             or (self._is_reference_type(expected) and actual == "null")
+            or (self._is_tensor_type(expected) and self._is_tensor_type(actual))
             or (
                 expected in self.classes
                 and actual in self.classes
@@ -2342,9 +2718,13 @@ class SemanticAnalyzer:
             or base_type in self.classes
         )
 
+    def _is_tensor_type(self, type_name: str) -> bool:
+        return type_name == "tensor" or self._tensor_shape_from_type(type_name) is not None
+
     def _is_reference_type(self, type_name: str) -> bool:
         return (
             type_name == "string"
+            or self._is_tensor_type(type_name)
             or type_name in _REFERENCE_TYPES
             or type_name in self.classes
             or type_name.endswith("[]")

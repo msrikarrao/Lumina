@@ -1,0 +1,20 @@
+import String;
+import math;
+import tensor;
+fn main() -> void{
+    const tensor a = tensor.fromArray([1.0, 2.0, 3.0, 4.0]);
+    const tensor b = tensor.ones(2, 2);
+    const tensor reshapedA = tensor.reshape(a, 2, 2);
+    const tensor sumT = tensor.add(reshapedA, b);
+    const tensor prodT = tensor.matmul(reshapedA, b);
+    const float totalSum = tensor.sum(sumT);
+    const float avgProd = tensor.mean(prodT);
+    print("Sum total: ");
+    println(String.toString(totalSum));
+    print("Matmul mean: ");
+    println(String.toString(avgProd));
+    tensor scratch = tensor.zeros(2, 2);
+    if (scratch != null){
+        del scratch;
+    }
+}

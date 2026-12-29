@@ -61,6 +61,12 @@ class _CharArrayObject(_ArrayObject):
     pass
 
 
+@dataclass
+class _TensorObject:
+    values: list[float]
+    shape: list[int]
+
+
 @dataclass(eq=False)
 class _MapObject:
     values: dict[str, str | None]
@@ -94,6 +100,28 @@ class VirtualMachine:
             ("math", "max"): self._math_max,
             ("math", "pow"): self._math_pow,
             ("math", "sqrt"): self._math_sqrt,
+            ("tensor", "fromArray"): self._tensor_from_array,
+            ("tensor", "ones"): self._tensor_ones,
+            ("tensor", "zeros"): self._tensor_zeros,
+            ("tensor", "reshape"): self._tensor_reshape,
+            ("tensor", "add"): self._tensor_add,
+            ("tensor", "matmul"): self._tensor_matmul,
+            ("tensor", "relu"): self._tensor_relu,
+            ("tensor", "sigmoid"): self._tensor_sigmoid,
+            ("tensor", "tanh"): self._tensor_tanh,
+            ("tensor", "sum"): self._tensor_sum,
+            ("tensor", "mean"): self._tensor_mean,
+            ("tensor", "shape"): self._tensor_shape,
+            ("tensor", "flatten"): self._tensor_flatten,
+            ("tensor", "get"): self._tensor_get,
+            ("tensor", "set"): self._tensor_set,
+            ("ml", "sigmoid"): self._tensor_sigmoid,
+            ("ml", "relu"): self._tensor_relu,
+            ("nn", "dense"): self._nn_dense,
+            ("nn", "softmax"): self._nn_softmax,
+            ("nn", "lossMSE"): self._nn_loss_mse,
+            ("ml", "linearFit"): self._ml_linear_fit,
+            ("ml", "linearPredict"): self._ml_linear_predict,
             ("io", "readFile"): self._io_read_file,
             ("io", "writeFile"): self._io_write_file,
             ("String", "len"): self._string_len,
@@ -938,6 +966,373 @@ class VirtualMachine:
                 frame, instruction, f"io.writeFile failed for {file_path!r}: {error}"
             )
         return None
+
+    def _tensor_require(
+        self, value: object, name: str, frame: _Frame, instruction: Instruction
+    ) -> _TensorObject:
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} received a null tensor")
+        if not isinstance(value, _TensorObject):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a tensor")
+        return value
+
+    def _tensor_require_dims(
+        self, shape: list[int], name: str, frame: _Frame, instruction: Instruction
+    ) -> None:
+        if any(dim <= 0 for dim in shape):
+            self._raise_runtime_error(
+                frame, instruction, f"{name} expects positive dimensions, got {shape}"
+            )
+
+    def _tensor_require_shape(
+        self,
+        first: _TensorObject,
+        second: _TensorObject,
+        name: str,
+        frame: _Frame,
+        instruction: Instruction,
+    ) -> None:
+        if first.shape != second.shape:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"{name} expects matching shapes, got {first.shape} and {second.shape}",
+            )
+
+    def _tensor_from_array(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        source = arguments[0]
+        if not isinstance(source, _ArrayObject):
+            self._raise_runtime_error(frame, instruction, "tensor.fromArray expects an array")
+        self._tensor_require_dims([len(source.values)], "tensor.fromArray", frame, instruction)
+        return _TensorObject([float(item) for item in source.values], [len(source.values)])
+
+    def _tensor_ones(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        shape = [int(arguments[0]), int(arguments[1])]
+        self._tensor_require_dims(shape, "tensor.ones", frame, instruction)
+        return _TensorObject([1.0] * (shape[0] * shape[1]), shape)
+
+    def _tensor_zeros(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        shape = [int(arguments[0]), int(arguments[1])]
+        self._tensor_require_dims(shape, "tensor.zeros", frame, instruction)
+        return _TensorObject([0.0] * (shape[0] * shape[1]), shape)
+
+    def _tensor_reshape(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.reshape", frame, instruction)
+        shape = [int(arguments[1]), int(arguments[2])]
+        self._tensor_require_dims(shape, "tensor.reshape", frame, instruction)
+        if len(tensor.values) != shape[0] * shape[1]:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"tensor.reshape size mismatch: {len(tensor.values)} elements cannot reshape to {shape}",
+            )
+        return _TensorObject(list(tensor.values), shape)
+
+    def _tensor_add(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        first = self._tensor_require(arguments[0], "tensor.add", frame, instruction)
+        second = self._tensor_require(arguments[1], "tensor.add", frame, instruction)
+        self._tensor_require_shape(first, second, "tensor.add", frame, instruction)
+        return _TensorObject(
+            [a + b for a, b in zip(first.values, second.values)], list(first.shape)
+        )
+
+    def _tensor_size(self, shape: list[int]) -> int:
+        size = 1
+        for dimension in shape:
+            size *= dimension
+        return size
+
+    def _tensor_matmul(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        left = self._tensor_require(arguments[0], "tensor.matmul", frame, instruction)
+        right = self._tensor_require(arguments[1], "tensor.matmul", frame, instruction)
+        if len(left.shape) != len(right.shape):
+            self._raise_runtime_error(
+                frame, instruction, "tensor.matmul expects tensors of the same rank"
+            )
+        if any(dim == 0 for dim in left.shape):
+            self._raise_runtime_error(frame, instruction, "tensor.matmul expects non-empty tensors")
+        if len(left.shape) > 2:
+            for axis in range(len(left.shape) - 2):
+                if left.shape[axis] != right.shape[axis]:
+                    self._raise_runtime_error(
+                        frame,
+                        instruction,
+                        f"tensor.matmul batch shape mismatch: {left.shape} and {right.shape}",
+                    )
+        if left.shape[-1] != right.shape[-2]:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"tensor.matmul shape mismatch: {left.shape} and {right.shape}",
+            )
+        result_shape = list(left.shape[:-1]) + [right.shape[-1]]
+        result = [0.0] * self._tensor_size(result_shape)
+        try:
+            import numpy as _np
+
+            left_array = _np.array(left.values, dtype=float).reshape(left.shape)
+            right_array = _np.array(right.values, dtype=float).reshape(right.shape)
+            product = left_array @ right_array
+            return _TensorObject([float(value) for value in product.reshape(-1)], result_shape)
+        except ImportError:
+            pass
+        batch = left.shape[:-2]
+        rows, inner, cols = left.shape[-2], left.shape[-1], right.shape[-1]
+        batch_size = self._tensor_size(batch) if batch else 1
+        left_values = left.values
+        right_values = right.values
+        for batch_index in range(batch_size):
+            batch_offset = batch_index * rows * inner
+            right_offset = batch_index * inner * cols
+            for i in range(rows):
+                for j in range(cols):
+                    total = 0.0
+                    for k in range(inner):
+                        total += left_values[batch_offset + i * inner + k] * right_values[right_offset + k * cols + j]
+                    result[batch_index * rows * cols + i * cols + j] = total
+        return _TensorObject(result, result_shape)
+
+    def _tensor_relu(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.relu", frame, instruction)
+        return _TensorObject([max(0.0, value) for value in tensor.values], list(tensor.shape))
+
+    def _tensor_sigmoid(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.sigmoid", frame, instruction)
+        return _TensorObject(
+            [1.0 / (1.0 + mathlib.exp(-value)) for value in tensor.values],
+            list(tensor.shape),
+        )
+
+    def _tensor_tanh(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.tanh", frame, instruction)
+        return _TensorObject(
+            [mathlib.tanh(value) for value in tensor.values], list(tensor.shape)
+        )
+
+    def _tensor_sum(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.sum", frame, instruction)
+        return sum(tensor.values)
+
+    def _tensor_mean(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.mean", frame, instruction)
+        if not tensor.values:
+            self._raise_runtime_error(frame, instruction, "tensor.mean of empty tensor")
+        return sum(tensor.values) / len(tensor.values)
+
+    def _tensor_shape(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.shape", frame, instruction)
+        return _ArrayObject(list(tensor.shape))
+
+    def _tensor_flatten(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.flatten", frame, instruction)
+        return _TensorObject(list(tensor.values), [len(tensor.values)])
+
+    def _tensor_get(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.get", frame, instruction)
+        index = arguments[1]
+        if type(index) is not int or index < 0 or index >= len(tensor.values):
+            self._raise_runtime_error(
+                frame, instruction, f"tensor.get index out of bounds: {index}"
+            )
+        return tensor.values[index]
+
+    def _tensor_set(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "tensor.set", frame, instruction)
+        index, value = arguments[1], arguments[2]
+        if type(index) is not int or index < 0 or index >= len(tensor.values):
+            self._raise_runtime_error(
+                frame, instruction, f"tensor.set index out of bounds: {index}"
+            )
+        if type(value) not in {int, float}:
+            self._raise_runtime_error(frame, instruction, "tensor.set expects a number")
+        tensor.values[index] = float(value)
+        return None
+
+    def _nn_dense(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        inputs = self._tensor_require(arguments[0], "nn.dense", frame, instruction)
+        units = int(arguments[1])
+        in_features = int(arguments[2])
+        if len(inputs.shape) != 1 or inputs.shape[0] != in_features:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"nn.dense expects input of shape [{in_features}], got {inputs.shape}",
+            )
+        if units <= 0 or in_features <= 0:
+            self._raise_runtime_error(frame, instruction, "nn.dense dimensions must be positive")
+        seed = (in_features * 73856093) ^ (units * 19349663)
+        weights = [
+            self._pseudo_random(seed, index, in_features) for index in range(units * in_features)
+        ]
+        bias = [self._pseudo_random(seed, 1_000_003 + index, in_features) for index in range(units)]
+        output = [
+            sum(weights[row * in_features + col] * inputs.values[col] for col in range(in_features))
+            + bias[row]
+            for row in range(units)
+        ]
+        return _TensorObject(output, [units])
+
+    def _pseudo_random(self, seed: int, index: int, span: int) -> float:
+        state = (seed + index * 2654435761) % 2147483647
+        state = (state * 48271) % 2147483647
+        return (state / 2147483647.0) - 0.5
+
+    def _nn_softmax(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        tensor = self._tensor_require(arguments[0], "nn.softmax", frame, instruction)
+        if len(tensor.shape) != 2:
+            self._raise_runtime_error(frame, instruction, "nn.softmax expects a 2D tensor")
+        rows, cols = tensor.shape
+        result = [0.0] * (rows * cols)
+        for i in range(rows):
+            row = tensor.values[i * cols:(i + 1) * cols]
+            max_value = max(row)
+            exponentials = [mathlib.exp(value - max_value) for value in row]
+            total = sum(exponentials)
+            for j in range(cols):
+                result[i * cols + j] = exponentials[j] / total
+        return _TensorObject(result, [rows, cols])
+
+    def _nn_loss_mse(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        predicted = self._tensor_require(arguments[0], "nn.lossMSE", frame, instruction)
+        actual = self._tensor_require(arguments[1], "nn.lossMSE", frame, instruction)
+        if predicted.shape != actual.shape:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"nn.lossMSE shape mismatch: {predicted.shape} and {actual.shape}",
+            )
+        total = sum(
+            (a - b) * (a - b)
+            for a, b in zip(predicted.values, actual.values)
+        )
+        return total / len(predicted.values)
+
+    def _ml_linear_fit(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        features = self._tensor_require(arguments[0], "ml.linearFit", frame, instruction)
+        targets = self._tensor_require(arguments[1], "ml.linearFit", frame, instruction)
+        if len(features.shape) != 2 or len(targets.shape) != 2:
+            self._raise_runtime_error(frame, instruction, "ml.linearFit expects 2D tensors")
+        rows, cols = features.shape
+        if targets.shape[0] != rows or targets.shape[1] != 1:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"ml.linearFit target shape must be [{rows}, 1], got {targets.shape}",
+            )
+        try:
+            import numpy as _np
+
+            x = _np.array(features.values, dtype=float).reshape(rows, cols)
+            y = _np.array(targets.values, dtype=float).reshape(rows, 1)
+            coefficients, *_ = _np.linalg.lstsq(x, y, rcond=None)
+            return _TensorObject([float(value) for value in coefficients.reshape(-1)], [cols, 1])
+        except ImportError:
+            pass
+        xtx = [[0.0] * cols for _ in range(cols)]
+        xty = [0.0] * cols
+        for i in range(rows):
+            for j in range(cols):
+                xty[j] += features.values[i * cols + j] * targets.values[i]
+                for k in range(cols):
+                    xtx[j][k] += features.values[i * cols + j] * features.values[i * cols + k]
+        for col in range(cols):
+            xtx[col][col] += 1e-9
+        for i in range(cols):
+            for j in range(i + 1, cols):
+                factor = xtx[j][i] / xtx[i][i]
+                for k in range(i, cols):
+                    xtx[j][k] -= factor * xtx[i][k]
+                xty[j] -= factor * xty[i]
+        coefficients = [0.0] * cols
+        for i in range(cols - 1, -1, -1):
+            accumulated = xty[i] - sum(
+                xtx[i][j] * coefficients[j] for j in range(i + 1, cols)
+            )
+            coefficients[i] = accumulated / xtx[i][i]
+        return _TensorObject(coefficients, [cols, 1])
+
+    def _ml_linear_predict(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        coefficients = self._tensor_require(
+            arguments[0], "ml.linearPredict", frame, instruction
+        )
+        features = self._tensor_require(arguments[1], "ml.linearPredict", frame, instruction)
+        if len(features.shape) != 2 or len(coefficients.shape) != 2:
+            self._raise_runtime_error(frame, instruction, "ml.linearPredict expects 2D tensors")
+        rows, cols = features.shape
+        if coefficients.shape != [cols, 1]:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"ml.linearPredict expects coefficients of shape [{cols}, 1], got {coefficients.shape}",
+            )
+        output = [
+            sum(
+                coefficients.values[j * 1] * features.values[i * cols + j]
+                for j in range(cols)
+            )
+            for i in range(rows)
+        ]
+        return _TensorObject(output, [rows, 1])
 
     def _string_len(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
@@ -2186,6 +2581,8 @@ class VirtualMachine:
             return "[" + ", ".join(
                 f"'{item}'" for item in value.values
             ) + "]"
+        if isinstance(value, _TensorObject):
+            return "{" + ", ".join(str(item) for item in value.values) + "}"
         if isinstance(value, _MapObject):
             return "{" + ", ".join(
                 f"{key!r}: {self._display_value(item)}"

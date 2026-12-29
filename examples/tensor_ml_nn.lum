@@ -1,0 +1,18 @@
+import tensor;
+import nn;
+import ml;
+fn main() -> void{
+    tensor a = tensor.reshape(tensor.fromArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 2, 3);
+    tensor b = tensor.reshape(tensor.fromArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 3, 2);
+    tensor c = tensor.matmul(a, b);
+    println(tensor.shape(c));
+    println(c);
+    tensor x = tensor.fromArray([1.0, 2.0, 3.0]);
+    tensor y = nn.dense(x, 4, 3);
+    println(tensor.shape(y));
+    tensor features = tensor.reshape(tensor.fromArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 3, 2);
+    tensor targets = tensor.reshape(tensor.fromArray([2.0, 4.0, 6.0]), 3, 1);
+    tensor coef = ml.linearFit(features, targets);
+    println(tensor.shape(coef));
+    println(ml.linearPredict(coef, features));
+}
