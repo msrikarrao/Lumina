@@ -1,0 +1,175 @@
+import String;
+import math;
+class Node{
+    public int val;
+    public Node left, right;
+    public int height;
+    public Node(int val){
+        this.val = val;
+        this.left = null;
+        this.right = null;
+        this.height = 1;
+    }
+}
+class AVLTree{
+    public fn getHeight(Node root) -> int{
+        return (root == null) ? 0 : root.height;
+    }
+    public fn Balance(Node root) -> int{
+        return (root == null) ? 0 : getHeight(root.left) - getHeight(root.right);
+    }
+    public fn Height(Node root) -> int{
+        return 1 + math.max(getHeight(root.left), getHeight(root.right));
+    }
+    public fn leftRotate(Node x) -> Node{
+        Node y = x.right;
+        Node T2 = y.left;
+        y.left = x;
+        x.right = T2;
+        x.height = Height(x);
+        y.height = Height(y);
+        return y;
+    }
+    public fn rightRotate(Node x) -> Node{
+        Node y = x.left;
+        Node T2 = y.right;
+        y.right = x;
+        x.left = T2;
+        x.height = Height(x);
+        y.height = Height(y);
+        return y;
+    }
+    public fn minValueNode(Node root) -> Node{
+        return (root.left == null) ? root : minValueNode(root.left);
+    }
+    public fn insert(Node root, int val) -> Node{
+        if (root == null) return new Node(val);
+        if (val < root.val) root.left = insert(root.left, val);
+        else if (val > root.val) root.right = insert(root.right, val);
+        else return root;
+        root.height = Height(root);
+        int balance = Balance(root);
+        if (balance > 1 && val < root.left.val) return rightRotate(root);
+        if (balance < -1 && val > root.right.val) return leftRotate(root);
+        if (balance > 1 && val > root.left.val){
+            root.left = leftRotate(root.left);
+            return rightRotate(root);
+        }
+        if (balance < -1 && val < root.right.val){
+            root.right = rightRotate(root.right);
+            return leftRotate(root);
+        }
+        return root;
+    }
+    public fn delete(Node root, int val) -> Node{
+        if (root == null) return root;
+        if (val < root.val) root.left = delete(root.left, val);
+        else if (val > root.val) root.right = delete(root.right, val);
+        else {
+            if (root.left == null){
+                Node t = root.right;
+                del root;
+                return t;
+            }
+            else if (root.right == null){
+                Node t = root.left;
+                del root;
+                return t;
+            }
+            int temp = minValueNode(root.right).val;
+            root.val = temp;
+            root.right = delete(root.right, temp);
+        }
+        root.height = Height(root);
+        int balance = Balance(root), lb = Balance(root.left), rb = Balance(root.right);
+        if (balance > 1 && lb >= 0) return rightRotate(root);
+        if (balance > 1 && lb < 0){
+            root.left = leftRotate(root.left);
+            return rightRotate(root);
+        }
+        if (balance < -1 && rb <= 0) return leftRotate(root);
+        if (balance < -1 && rb > 0){
+            root.right = rightRotate(root.right);
+            return leftRotate(root);
+        }
+        return root;
+    }
+    public fn search(Node root, int val) -> bool{
+        if (root == null) return false;
+        if (val < root.val) return search(root.left, val);
+        else if (val > root.val) return search(root.right, val);
+        return true;
+    }
+    public fn preorder(Node root) -> void{
+        if (root != null){
+            print(String.toString(root.val) + "(" + String.toString(Height(root)) + " - " + String.toString(Balance(root)) + ") ");
+            preorder(root.left);
+            preorder(root.right);
+        }
+    }
+    public fn inorder(Node root) -> void{
+        if (root != null){
+            inorder(root.left);
+            print(String.toString(root.val) + "(" + String.toString(Height(root)) + " - " + String.toString(Balance(root)) + ") ");
+            inorder(root.right);
+        }
+    }
+    public fn postorder(Node root) -> void{
+        if (root != null){
+            postorder(root.left);
+            postorder(root.right);
+            print(String.toString(root.val) + "(" + String.toString(Height(root)) + " - " + String.toString(Balance(root)) + ") ");
+        }
+    }
+}
+fn main() -> void{
+    int ch, val;
+    Node root = null;
+    AVLTree avl = new AVLTree();
+    while (true){
+        println("1. Insert");
+        println("2. Delete");
+        println("3. Search");
+        println("4. Preorder Traversal");
+        println("5. Inorder Traversal");
+        println("6. Postorder Traversal");
+        println("7. Exit");
+        ch = String.toInt(input("Enter your choice: "));
+        switch (ch){
+            case 1:
+                val = String.toInt(input("Enter value to insert: "));
+                root = avl.insert(root, val);
+                break;
+            case 2:
+                val = String.toInt(input("Enter value to delete: "));
+                root = avl.delete(root, val);
+                break;
+            case 3:
+                val = String.toInt(input("Enter value to search: "));
+                if (avl.search(root, val)) println(String.toString(val) + " found in the tree.");
+                else println(String.toString(val) + " not found in the tree.");
+                break;
+            case 4:
+                print("Preorder Traversal: ");
+                avl.preorder(root);
+                println();
+                break;
+            case 5:
+                print("Inorder Traversal: ");
+                avl.inorder(root);
+                println();
+                break;
+            case 6:
+                print("Postorder Traversal: ");
+                avl.postorder(root);
+                println();
+                break;
+            case 7:
+                println("Exiting...");
+                del root;
+                return;
+            default:
+                println("Invalid choice!");
+        }
+    }
+}

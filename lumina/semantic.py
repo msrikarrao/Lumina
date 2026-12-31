@@ -51,7 +51,7 @@ from lumina.ast import (
 )
 
 _VALUE_TYPES = {"int", "float", "bool", "char", "string"}
-_REFERENCE_TYPES = {"map", "tensor"}
+_REFERENCE_TYPES = {"map", "tensor", "gui", "widget"}
 _ALL_TYPES = _VALUE_TYPES | _REFERENCE_TYPES | {"void"}
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
@@ -59,7 +59,14 @@ _ALWAYS_RESERVED_MODULES = {
     "math",
     "tensor",
     "ml",
-    "nn",    "io",
+    "nn",
+    "env",
+    "sys",
+    "process",
+    "term",
+    "console",
+    "color",
+    "io",
     "String",
     "array",
     "collections",
@@ -79,6 +86,7 @@ _MODULE_NAMES = _ALWAYS_RESERVED_MODULES | {
 }
 _ARRAY_ELEMENT_TYPES = _VALUE_TYPES
 _NOT_CONSTANT = object()
+_MODULE_ALIASES = {"gui": "GUI"}
 
 
 @dataclass(frozen=True)
@@ -345,6 +353,105 @@ _MODULE_SIGNATURES: dict[str, dict[str, tuple[NativeSignature, ...]]] = {
             NativeSignature(("tensor", "tensor"), "tensor"),
         ),
         "linearPredict": (NativeSignature(("tensor", "tensor"), "tensor"),),
+    },
+    "env": {
+        "get": (NativeSignature(("string",), "string"),),
+        "set": (NativeSignature(("string", "string"), "void"),),
+        "has": (NativeSignature(("string",), "bool"),),
+        "remove": (NativeSignature(("string",), "bool"),),
+        "keys": (NativeSignature((), "string[]"),),
+    },
+    "sys": {
+        "platform": (NativeSignature((), "string"),),
+        "pythonVersion": (NativeSignature((), "string"),),
+        "pythonExecutable": (NativeSignature((), "string"),),
+        "arch": (NativeSignature((), "string"),),
+        "hostname": (NativeSignature((), "string"),),
+        "cwd": (NativeSignature((), "string"),),
+        "chdir": (NativeSignature(("string",), "void"),),
+        "argv": (NativeSignature((), "string[]"),),
+    },
+    "process": {
+        "run": (NativeSignature(("string",), "int"),),
+        "runOutput": (NativeSignature(("string",), "string"),),
+        "isInstalled": (NativeSignature(("string",), "bool"),),
+    },
+    "term": {
+        "clear": (NativeSignature((), "void"),),
+        "cursorHome": (NativeSignature((), "void"),),
+        "cursorUp": (NativeSignature(("int",), "void"),),
+        "cursorDown": (NativeSignature(("int",), "void"),),
+        "hideCursor": (NativeSignature((), "void"),),
+        "showCursor": (NativeSignature((), "void"),),
+        "title": (NativeSignature(("string",), "void"),),
+    },
+    "console": {
+        "write": (NativeSignature(("string",), "void"),),
+        "writeln": (NativeSignature(("string",), "void"),),
+        "success": (NativeSignature(("string",), "void"),),
+        "warning": (NativeSignature(("string",), "void"),),
+        "error": (NativeSignature(("string",), "void"),),
+    },
+    "color": {
+        "supportsColor": (NativeSignature((), "bool"),),
+        "red": (NativeSignature(("string",), "string"),),
+        "green": (NativeSignature(("string",), "string"),),
+        "yellow": (NativeSignature(("string",), "string"),),
+        "blue": (NativeSignature(("string",), "string"),),
+        "magenta": (NativeSignature(("string",), "string"),),
+        "cyan": (NativeSignature(("string",), "string"),),
+        "bold": (NativeSignature(("string",), "string"),),
+        "dim": (NativeSignature(("string",), "string"),),
+        "reset": (NativeSignature(("string",), "string"),),
+    },
+    "random": {
+        "seed": (NativeSignature(("int",), "void"),),
+        "intRange": (
+            NativeSignature(("int", "int"), "int"),
+        ),
+        "nextFloat": (NativeSignature((), "float"),),
+        "choice": tuple(
+            NativeSignature((f"{element_type}[]",), element_type)
+            for element_type in sorted(_ARRAY_ELEMENT_TYPES)
+        ),
+    },
+    "net": {
+        "get": (NativeSignature(("string", "int"), "string"),),
+        "status": (NativeSignature(("string", "int"), "int"),),
+        "postJson": (NativeSignature(("string", "string", "int"), "string"),),
+    },
+    "http": {
+        "get": (NativeSignature(("string", "int"), "string"),),
+        "status": (NativeSignature(("string", "int"), "int"),),
+        "postJson": (NativeSignature(("string", "string", "int"), "string"),),
+    },
+    "GUI": {
+        "createWindow": (NativeSignature(("string", "int", "int"), "gui"),),
+        "addLabel": (
+            NativeSignature(("gui", "string", "int", "int", "int", "int"), "widget"),
+        ),
+        "addButton": (
+            NativeSignature(("gui", "string", "int", "int", "int", "int"), "widget"),
+        ),
+        "addInput": (NativeSignature(("gui", "int", "int", "int", "int"), "widget"),),
+        "bindCallback": (
+            NativeSignature(("widget", "string"), "void"),
+        ),
+        "invokeCallback": (NativeSignature(("widget",), "void"),),
+        "setLabel": (
+            (NativeSignature(("widget", "string"), "void")),
+            (NativeSignature(("gui", "string"), "void")),
+        ),
+        "addButton": (
+            NativeSignature(("gui", "string", "int", "int", "int", "int"), "widget"),
+            NativeSignature(("gui", "string", "string"), "widget"),
+        ),
+        "show": (NativeSignature(("gui",), "void"),),
+        "getInput": (NativeSignature(("widget",), "string"),),
+        "processEvents": (NativeSignature(("gui", "int"), "void"),),
+        "runEventLoop": (NativeSignature(("gui",), "void"),),
+        "closeWindow": (NativeSignature(("gui",), "void"),),
+        "closeWidget": (NativeSignature(("widget",), "void"),),
     },
 }
 
@@ -725,19 +832,20 @@ class SemanticAnalyzer:
         for declaration in declarations:
             if not isinstance(declaration, ImportDecl):
                 continue
-            if declaration.module_name not in _MODULE_SIGNATURES:
+            module_name = _MODULE_ALIASES.get(declaration.module_name, declaration.module_name)
+            if module_name not in _MODULE_SIGNATURES:
                 self._fail(
                     "SEM004",
                     f"unknown module {declaration.module_name!r}",
                     declaration,
                 )
-            if declaration.module_name in self.imported_modules:
+            if module_name in self.imported_modules:
                 self._fail(
                     "SEM004",
                     f"module {declaration.module_name!r} is imported more than once",
                     declaration,
                 )
-            self.imported_modules.add(declaration.module_name)
+            self.imported_modules.add(module_name)
 
         deleted_globals: set[str] = set()
         for declaration in declarations:
@@ -1964,7 +2072,7 @@ class SemanticAnalyzer:
                 "module calls must use a module name and one member",
                 member,
             )
-        module_name = member.object.name
+        module_name = _MODULE_ALIASES.get(member.object.name, member.object.name)
         module = _MODULE_SIGNATURES.get(module_name)
         if module is None:
             self._fail("SEM004", f"unknown module {module_name!r}", member.object)

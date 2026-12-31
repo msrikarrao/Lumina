@@ -841,7 +841,7 @@ class BytecodeCompiler:
             elif isinstance(expression.callee, MemberExpr) and isinstance(
                 expression.callee.object, NameExpr
             ) and expression.callee.object.name in {
-                "math", "tensor", "ml", "nn", "io", "String", "array", "collections", "collectionsmap", "convert", "convertparse", "path", "fs", "json", "regex", "text", "time", "date", "timedate"
+                "math", "tensor", "ml", "nn", "env", "sys", "process", "term", "console", "color", "GUI", "gui", "random", "net", "http", "io", "String", "array", "collections", "collectionsmap", "convert", "convertparse", "path", "fs", "json", "regex", "text", "time", "date", "timedate"
             }:
                 if (
                     expression.callee.object.name == "String"

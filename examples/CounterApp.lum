@@ -1,0 +1,18 @@
+import String;
+import GUI;
+
+gui window = null;
+widget counterLabel = null;
+int count = 0;
+
+fn on_click(int id) -> void {
+    count = count + 1;
+    GUI.setLabel(counterLabel, String.concat("Count: ", String.toString(count)));
+}
+
+fn main() -> void {
+    window = GUI.createWindow("Lumina Counter", 320, 180);
+    counterLabel = GUI.addLabel(window, "Count: 0", 20, 20, 280, 40);
+    GUI.addButton(window, "Add 1", "on_click");
+    GUI.runEventLoop(window);
+}

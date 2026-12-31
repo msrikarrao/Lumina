@@ -4,10 +4,18 @@ import calendar as calendarlib
 import datetime as datetimelib
 import json as jsonlib
 import math as mathlib
+import os
+import platform
 import posixpath
 import re as relib
+import shutil
+import subprocess
 import sys
 import time as timelib
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TextIO
@@ -16,6 +24,7 @@ from lumina.bytecode import BytecodeProgram, CodeChunk, Instruction, Op
 
 _INT_MIN = -(2**63)
 _INT_MAX = 2**63 - 1
+_PROCESS_TIMEOUT_SECONDS = 30
 _UNINITIALIZED = object()
 
 
@@ -67,6 +76,24 @@ class _TensorObject:
     shape: list[int]
 
 
+@dataclass
+class _GuiWidgetObject:
+    widget_id: int
+    kind: str
+    widget: object
+    window: "_GuiWindowObject | None" = None
+    callback: str | None = None
+
+
+@dataclass
+class _GuiWindowObject:
+    window_id: int
+    title: str
+    root: object
+    widgets: dict[int, _GuiWidgetObject]
+    next_widget_id: int = 1
+
+
 @dataclass(eq=False)
 class _MapObject:
     values: dict[str, str | None]
@@ -94,6 +121,9 @@ class VirtualMachine:
         self.stack: list[object] = []
         self.frames: list[_Frame] = []
         self.last_result: object = None
+        self.gui_windows: dict[int, "_GuiWindowObject"] = {}
+        self.gui_widgets: dict[int, "_GuiWidgetObject"] = {}
+        self._gui_counter = 0
         self.module_functions: dict[tuple[str, str], NativeFunction] = {
             ("math", "abs"): self._math_abs,
             ("math", "min"): self._math_min,
@@ -122,6 +152,67 @@ class VirtualMachine:
             ("nn", "lossMSE"): self._nn_loss_mse,
             ("ml", "linearFit"): self._ml_linear_fit,
             ("ml", "linearPredict"): self._ml_linear_predict,
+            ("env", "get"): self._env_get,
+            ("env", "set"): self._env_set,
+            ("env", "has"): self._env_has,
+            ("env", "remove"): self._env_remove,
+            ("env", "keys"): self._env_keys,
+            ("sys", "platform"): self._sys_platform,
+            ("sys", "pythonVersion"): self._sys_python_version,
+            ("sys", "pythonExecutable"): self._sys_python_executable,
+            ("sys", "arch"): self._sys_arch,
+            ("sys", "hostname"): self._sys_hostname,
+            ("sys", "cwd"): self._sys_cwd,
+            ("sys", "chdir"): self._sys_chdir,
+            ("sys", "argv"): self._sys_argv,
+            ("process", "run"): self._process_run,
+            ("process", "runOutput"): self._process_run_output,
+            ("process", "isInstalled"): self._process_is_installed,
+            ("term", "clear"): self._term_clear,
+            ("term", "cursorHome"): self._term_cursor_home,
+            ("term", "cursorUp"): self._term_cursor_up,
+            ("term", "cursorDown"): self._term_cursor_down,
+            ("term", "hideCursor"): self._term_hide_cursor,
+            ("term", "showCursor"): self._term_show_cursor,
+            ("term", "title"): self._term_title,
+            ("console", "write"): self._console_write,
+            ("console", "writeln"): self._console_writeln,
+            ("console", "success"): self._console_success,
+            ("console", "warning"): self._console_warning,
+            ("console", "error"): self._console_error,
+            ("color", "supportsColor"): self._color_supports_color,
+            ("color", "red"): self._color_wrap("31"),
+            ("color", "green"): self._color_wrap("32"),
+            ("color", "yellow"): self._color_wrap("33"),
+            ("color", "blue"): self._color_wrap("34"),
+            ("color", "magenta"): self._color_wrap("35"),
+            ("color", "cyan"): self._color_wrap("36"),
+            ("color", "bold"): self._color_wrap("1"),
+            ("color", "dim"): self._color_wrap("2"),
+            ("color", "reset"): self._color_wrap("0"),
+            ("random", "seed"): self._random_seed,
+            ("random", "intRange"): self._random_int_range,
+            ("random", "nextFloat"): self._random_next_float,
+            ("random", "choice"): self._random_choice,
+            ("net", "get"): self._http_get,
+            ("net", "status"): self._http_status,
+            ("net", "postJson"): self._http_post_json,
+            ("http", "get"): self._http_get,
+            ("http", "status"): self._http_status,
+            ("http", "postJson"): self._http_post_json,
+            ("GUI", "createWindow"): self._gui_create_window,
+            ("GUI", "addLabel"): self._gui_add_label,
+            ("GUI", "addButton"): self._gui_add_button,
+            ("GUI", "addInput"): self._gui_add_input,
+            ("GUI", "bindCallback"): self._gui_bind_callback,
+            ("GUI", "invokeCallback"): self._gui_invoke_callback_op,
+            ("GUI", "setLabel"): self._gui_set_label,
+            ("GUI", "show"): self._gui_show,
+            ("GUI", "getInput"): self._gui_get_input,
+            ("GUI", "processEvents"): self._gui_process_events,
+            ("GUI", "runEventLoop"): self._gui_run_event_loop,
+            ("GUI", "closeWindow"): self._gui_close_window,
+            ("GUI", "closeWidget"): self._gui_close_widget,
             ("io", "readFile"): self._io_read_file,
             ("io", "writeFile"): self._io_write_file,
             ("String", "len"): self._string_len,
@@ -386,6 +477,7 @@ class VirtualMachine:
                     )
                 self.stack.append(value)
             elif op is Op.DELETE_LOCAL:
+                self._gui_dispose(frame.locals[slot])
                 frame.locals[slot] = _UNINITIALIZED
             else:
                 frame.locals[slot] = self._pop(frame, instruction)
@@ -402,6 +494,7 @@ class VirtualMachine:
                     )
                 self.stack.append(value)
             elif op is Op.DELETE_GLOBAL:
+                self._gui_dispose(self.globals[slot])
                 self.globals[slot] = _UNINITIALIZED
             else:
                 self.globals[slot] = self._pop(frame, instruction)
@@ -867,6 +960,8 @@ class VirtualMachine:
                 caller, instruction, "invalid module call operand"
             )
         module_name, function_name, argument_count = operand
+        if module_name == "gui":
+            module_name = "GUI"
         if argument_count < 0 or argument_count > len(self.stack):
             self._raise_runtime_error(
                 caller, instruction, "invalid module argument count"
@@ -1225,6 +1320,283 @@ class VirtualMachine:
         state = (state * 48271) % 2147483647
         return (state / 2147483647.0) - 0.5
 
+    def _color_wrap(self, code: str) -> NativeFunction:
+        def wrap(
+            arguments: list[object], frame: _Frame, instruction: Instruction
+        ) -> object:
+            self._expect_native_count(arguments, 1, frame, instruction)
+            text = self._expectStringArg(arguments[0], "color", frame, instruction)
+            if not self._stdout_is_tty():
+                return text
+            return f"\x1b[{code}m{text}\x1b[0m"
+
+        return wrap
+
+    def _stdout_is_tty(self) -> bool:
+        try:
+            return bool(self.stdout.isatty())
+        except (AttributeError, ValueError):
+            return False
+
+    def _env_get(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        key = self._expectStringArg(arguments[0], "env.get", frame, instruction)
+        return os.environ.get(key)
+
+    def _env_set(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        key = self._expectStringArg(arguments[0], "env.set", frame, instruction)
+        value = self._expectStringArg(arguments[1], "env.set", frame, instruction)
+        os.environ[key] = value
+        return None
+
+    def _env_has(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        key = self._expectStringArg(arguments[0], "env.has", frame, instruction)
+        return key in os.environ
+
+    def _env_remove(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        key = self._expectStringArg(arguments[0], "env.remove", frame, instruction)
+        return os.environ.pop(key, None) is not None
+
+    def _env_keys(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return _ArrayObject(sorted(os.environ.keys()))
+
+    def _sys_platform(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return sys.platform
+
+    def _sys_python_version(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return platform.python_version()
+
+    def _sys_python_executable(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return sys.executable
+
+    def _sys_arch(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return platform.machine()
+
+    def _sys_hostname(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return platform.node()
+
+    def _sys_cwd(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return os.getcwd()
+
+    def _sys_chdir(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        target = self._expectStringArg(arguments[0], "sys.chdir", frame, instruction)
+        try:
+            os.chdir(target)
+        except OSError as error:
+            self._raise_runtime_error(
+                frame, instruction, f"sys.chdir failed for {target!r}: {error}"
+            )
+        return None
+
+    def _sys_argv(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return _ArrayObject(list(sys.argv))
+
+    def _process_run(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        command = self._expectStringArg(arguments[0], "process.run", frame, instruction)
+        completed = self._run_process(command, frame, instruction)
+        return completed.returncode
+
+    def _process_run_output(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        command = self._expectStringArg(arguments[0], "process.runOutput", frame, instruction)
+        completed = self._run_process(command, frame, instruction)
+        if completed.returncode != 0:
+            self._raise_runtime_error(
+                frame,
+                instruction,
+                f"process.runOutput exited with {completed.returncode}: "
+                f"{completed.stderr.decode('utf-8', errors='replace').strip()}",
+            )
+        return completed.stdout.decode("utf-8", errors="replace")
+
+    def _process_is_installed(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        executable = self._expectStringArg(arguments[0], "process.isInstalled", frame, instruction)
+        return shutil.which(executable) is not None
+
+    def _run_process(
+        self, command: str, frame: _Frame, instruction: Instruction
+    ) -> subprocess.CompletedProcess:
+        if not command.strip():
+            self._raise_runtime_error(frame, instruction, "process.run received an empty command")
+        try:
+            return subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                timeout=_PROCESS_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            self._raise_runtime_error(
+                frame, instruction, f"process.run timed out after {_PROCESS_TIMEOUT_SECONDS}s"
+            )
+        except OSError as error:
+            self._raise_runtime_error(frame, instruction, f"process.run failed: {error}")
+
+    def _term_clear(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        self.stdout.write("\x1b[2J\x1b[H")
+        self.stdout.flush()
+        return None
+
+    def _term_cursor_home(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        self.stdout.write("\x1b[H")
+        self.stdout.flush()
+        return None
+
+    def _term_cursor_up(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        count = self._expectIntArg(arguments[0], "term.cursorUp", frame, instruction)
+        if count < 0:
+            self._raise_runtime_error(frame, instruction, "term.cursorUp expects a non-negative count")
+        self.stdout.write(f"\x1b[{count}A")
+        self.stdout.flush()
+        return None
+
+    def _term_cursor_down(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        count = self._expectIntArg(arguments[0], "term.cursorDown", frame, instruction)
+        if count < 0:
+            self._raise_runtime_error(frame, instruction, "term.cursorDown expects a non-negative count")
+        self.stdout.write(f"\x1b[{count}B")
+        self.stdout.flush()
+        return None
+
+    def _term_hide_cursor(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        self.stdout.write("\x1b[?25l")
+        self.stdout.flush()
+        return None
+
+    def _term_show_cursor(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        self.stdout.write("\x1b[?25h")
+        self.stdout.flush()
+        return None
+
+    def _term_title(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        title = self._expectStringArg(arguments[0], "term.title", frame, instruction)
+        self.stdout.write(f"\x1b]0;{title}\x07")
+        self.stdout.flush()
+        return None
+
+    def _console_write(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        text = self._expectStringArg(arguments[0], "console.write", frame, instruction)
+        self.stdout.write(text)
+        self.stdout.flush()
+        return None
+
+    def _console_writeln(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        text = self._expectStringArg(arguments[0], "console.writeln", frame, instruction)
+        self.stdout.write(text + "\n")
+        self.stdout.flush()
+        return None
+
+    def _console_success(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        text = self._expectStringArg(arguments[0], "console.success", frame, instruction)
+        self.stdout.write(self._console_style("32", text) + "\n")
+        self.stdout.flush()
+        return None
+
+    def _console_warning(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        text = self._expectStringArg(arguments[0], "console.warning", frame, instruction)
+        self.stdout.write(self._console_style("33", text) + "\n")
+        self.stdout.flush()
+        return None
+
+    def _console_error(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        text = self._expectStringArg(arguments[0], "console.error", frame, instruction)
+        self.stdout.write(self._console_style("31", text) + "\n")
+        self.stdout.flush()
+        return None
+
+    def _console_style(self, code: str, text: str) -> str:
+        if not self._stdout_is_tty():
+            return text
+        return f"\x1b[{code}m{text}\x1b[0m"
+
+    def _color_supports_color(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return self._stdout_is_tty()
+
     def _nn_softmax(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
     ) -> object:
@@ -1333,6 +1705,563 @@ class VirtualMachine:
             for i in range(rows)
         ]
         return _TensorObject(output, [rows, 1])
+
+    def _random_generator(self) -> "random.Random":
+        generator = getattr(self, "_lumina_random", None)
+        if generator is None:
+            import random as randomlib
+
+            generator = randomlib.Random()
+            self._lumina_random = generator
+        return generator
+
+    def _random_seed(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        seed = self._expectIntArg(arguments[0], "random.seed", frame, instruction)
+        import random as randomlib
+
+        self._lumina_random = randomlib.Random(seed)
+        return None
+
+    def _random_int_range(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        low = self._expectIntArg(arguments[0], "random.intRange", frame, instruction)
+        high = self._expectIntArg(arguments[1], "random.intRange", frame, instruction)
+        if low > high:
+            self._raise_runtime_error(
+                frame, instruction, "random.intRange expects min <= max"
+            )
+        if high - low + 1 > 2**63 - 1:
+            self._raise_runtime_error(
+                frame, instruction, "random.intRange range is too large"
+            )
+        return self._random_generator().randint(low, high)
+
+    def _random_next_float(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 0, frame, instruction)
+        return self._random_generator().random()
+
+    def _random_choice(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        source = arguments[0]
+        if source is None:
+            self._raise_runtime_error(frame, instruction, "random.choice received null")
+        if not isinstance(source, _ArrayObject):
+            self._raise_runtime_error(frame, instruction, "random.choice expects an array")
+        if not source.values:
+            self._raise_runtime_error(frame, instruction, "random.choice expects a non-empty array")
+        return self._random_generator().choice(source.values)
+
+    def _http_request(
+        self,
+        method: str,
+        url: str,
+        frame: _Frame,
+        instruction: Instruction,
+        timeout_sec: int,
+        payload: str | None = None,
+    ) -> tuple[int, bytes]:
+        if url is None:
+            self._raise_runtime_error(frame, instruction, "HTTP request received a null URL")
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in {"http", "https"}:
+            self._raise_runtime_error(
+                frame, instruction, f"invalid URL scheme {parsed.scheme!r}; expected http or https"
+            )
+        if not parsed.netloc:
+            self._raise_runtime_error(frame, instruction, f"invalid URL {url!r}: missing host")
+        if timeout_sec < 1:
+            self._raise_runtime_error(
+                frame, instruction, "HTTP timeout must be at least 1 second"
+            )
+        headers = {"Accept": "application/json"}
+        data = None
+        if payload is not None:
+            data = payload.encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            url, data=data, headers=headers, method=method
+        )
+        context = ssl.create_default_context()
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_sec, context=context) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+        except urllib.error.URLError as error:
+            self._raise_runtime_error(
+                frame, instruction, f"HTTP request failed for {url!r}: {error.reason}"
+            )
+        except TimeoutError:
+            self._raise_runtime_error(
+                frame, instruction, f"HTTP request timed out after {timeout_sec}s for {url!r}"
+            )
+        except OSError as error:
+            self._raise_runtime_error(frame, instruction, f"HTTP request failed for {url!r}: {error}")
+
+    def _http_get(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        url = self._expectStringArg(arguments[0], "net.get", frame, instruction)
+        timeout = self._expectIntArg(arguments[1], "net.get", frame, instruction)
+        status, body = self._http_request("GET", url, frame, instruction, timeout)
+        if status < 200 or status >= 300:
+            self._raise_runtime_error(
+                frame, instruction, f"GET {url!r} returned HTTP {status}: {body.decode('utf-8', errors='replace')[:200]}"
+            )
+        return body.decode("utf-8", errors="replace")
+
+    def _http_status(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        url = self._expectStringArg(arguments[0], "net.status", frame, instruction)
+        timeout = self._expectIntArg(arguments[1], "net.status", frame, instruction)
+        status, _ = self._http_request("GET", url, frame, instruction, timeout)
+        return status
+
+    def _http_post_json(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        url = self._expectStringArg(arguments[0], "net.postJson", frame, instruction)
+        payload = self._expectStringArg(arguments[1], "net.postJson", frame, instruction)
+        timeout = self._expectIntArg(arguments[2], "net.postJson", frame, instruction)
+        status, body = self._http_request("POST", url, frame, instruction, timeout, payload)
+        if status < 200 or status >= 300:
+            self._raise_runtime_error(
+                frame, instruction, f"POST {url!r} returned HTTP {status}: {body.decode('utf-8', errors='replace')[:200]}"
+            )
+        return body.decode("utf-8", errors="replace")
+
+    def _gui_require_window(self, value: object, name: str, frame: _Frame, instruction: Instruction) -> _GuiWindowObject:
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} received a null window handle")
+        if not isinstance(value, _GuiWindowObject):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a valid window handle")
+        return value
+
+    def _gui_require_widget(self, value: object, name: str, frame: _Frame, instruction: Instruction) -> _GuiWidgetObject:
+        if value is None:
+            self._raise_runtime_error(frame, instruction, f"{name} received a null widget handle")
+        if not isinstance(value, _GuiWidgetObject):
+            self._raise_runtime_error(frame, instruction, f"{name} expects a valid widget handle")
+        return value
+
+    def _gui_get_root(self, window: _GuiWindowObject, frame: _Frame, instruction: Instruction):
+        root = window.root
+        if root is None:
+            self._raise_runtime_error(frame, instruction, "window has been closed")
+        return root
+
+    def _gui_create_window(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        title = arguments[0]
+        if title is None:
+            self._raise_runtime_error(frame, instruction, "GUI.createWindow title cannot be null")
+        if not isinstance(title, str):
+            self._raise_runtime_error(frame, instruction, "GUI.createWindow title expects a string")
+        width = self._expectIntArg(arguments[1], "GUI.createWindow", frame, instruction)
+        height = self._expectIntArg(arguments[2], "GUI.createWindow", frame, instruction)
+        if width <= 0 or height <= 0:
+            self._raise_runtime_error(
+                frame, instruction, "GUI.createWindow width and height must be positive"
+            )
+        import tkinter as tklib
+
+        try:
+            root = tklib.Tk()
+        except Exception as error:
+            self._raise_runtime_error(frame, instruction, f"GUI.createWindow failed to open a display: {error}")
+        root.title(title)
+        root.geometry(f"{width}x{height}")
+        self._gui_counter += 1
+        window = _GuiWindowObject(self._gui_counter, title, root, {})
+        self.gui_windows[window.window_id] = window
+        return window
+
+    def _gui_add_widget(
+        self,
+        arguments: list[object],
+        frame: _Frame,
+        instruction: Instruction,
+        kind: str,
+    ) -> object:
+        self._expect_native_count(arguments, 6, frame, instruction)
+        window = self._gui_require_window(arguments[0], f"GUI.add{kind}", frame, instruction)
+        text = arguments[1]
+        if text is None:
+            self._raise_runtime_error(frame, instruction, f"GUI.add{kind} label cannot be null")
+        if not isinstance(text, str):
+            self._raise_runtime_error(frame, instruction, f"GUI.add{kind} label expects a string")
+        x = self._expectIntArg(arguments[2], f"GUI.add{kind}", frame, instruction)
+        y = self._expectIntArg(arguments[3], f"GUI.add{kind}", frame, instruction)
+        width = self._expectIntArg(arguments[4], f"GUI.add{kind}", frame, instruction)
+        height = self._expectIntArg(arguments[5], f"GUI.add{kind}", frame, instruction)
+        if width <= 0 or height <= 0:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.add{kind} width and height must be positive"
+            )
+        root = self._gui_get_root(window, frame, instruction)
+        import tkinter as tklib
+
+        try:
+            if kind == "Label":
+                widget = tklib.Label(root, text=text)
+            elif kind == "Button":
+                widget = tklib.Button(root, text=text)
+            else:
+                widget = tklib.Entry(root)
+            widget.place(x=x, y=y, width=width, height=height)
+        except Exception as error:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.add{kind} failed: {error}"
+            )
+        self._gui_counter += 1
+        widget_id = self._gui_counter
+        wrapper = _GuiWidgetObject(widget_id, kind, widget, window)
+        window.widgets[widget_id] = wrapper
+        self.gui_widgets[widget_id] = wrapper
+        return wrapper
+
+    def _gui_add_label(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        return self._gui_add_widget(arguments, frame, instruction, "Label")
+
+    def _gui_add_button(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        if len(arguments) == 3:
+            return self._gui_add_button_named(arguments, frame, instruction)
+        return self._gui_add_widget(arguments, frame, instruction, "Button")
+
+    def _gui_add_input(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 5, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.addInput", frame, instruction)
+        x = self._expectIntArg(arguments[1], "GUI.addInput", frame, instruction)
+        y = self._expectIntArg(arguments[2], "GUI.addInput", frame, instruction)
+        width = self._expectIntArg(arguments[3], "GUI.addInput", frame, instruction)
+        height = self._expectIntArg(arguments[4], "GUI.addInput", frame, instruction)
+        if width <= 0 or height <= 0:
+            self._raise_runtime_error(
+                frame, instruction, "GUI.addInput width and height must be positive"
+            )
+        root = self._gui_get_root(window, frame, instruction)
+        import tkinter as tklib
+
+        try:
+            widget = tklib.Entry(root)
+            widget.place(x=x, y=y, width=width, height=height)
+        except Exception as error:
+            self._raise_runtime_error(frame, instruction, f"GUI.addInput failed: {error}")
+        self._gui_counter += 1
+        widget_id = self._gui_counter
+        wrapper = _GuiWidgetObject(widget_id, "Input", widget, window)
+        window.widgets[widget_id] = wrapper
+        self.gui_widgets[widget_id] = wrapper
+        return wrapper
+
+    def _gui_bind_callback(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        widget = self._gui_require_widget(arguments[0], "GUI.bindCallback", frame, instruction)
+        name = arguments[1]
+        if name is None:
+            self._raise_runtime_error(frame, instruction, "GUI.bindCallback function name cannot be null")
+        if not isinstance(name, str):
+            self._raise_runtime_error(frame, instruction, "GUI.bindCallback expects a function name string")
+        if self.program is None or name not in self.program.functions:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.bindCallback unknown function {name!r}"
+            )
+        widget.callback = name
+        try:
+            widget.widget.config(command=lambda: self._gui_invoke_callback(widget))
+        except Exception as error:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.bindCallback failed on widget {widget.widget_id}: {error}"
+            )
+        return None
+
+    def _gui_invoke_callback_op(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        widget = self._gui_require_widget(arguments[0], "GUI.invokeCallback", frame, instruction)
+        if widget.callback is None:
+            self._raise_runtime_error(
+                frame, instruction, "GUI.invokeCallback requires a bound callback"
+            )
+        self._gui_invoke_callback(widget)
+        return None
+
+    def _gui_invoke_callback(self, widget: _GuiWidgetObject) -> None:
+        if self.program is None or widget.callback is None:
+            return
+        chunk = self.program.functions.get(widget.callback)
+        if chunk is None:
+            return
+        if chunk.parameter_count == 0:
+            args: list[object] = []
+        elif chunk.parameter_count == 1:
+            args = [widget.widget_id]
+        else:
+            try:
+                sys.stderr.write(
+                    f"callback error in {widget.callback}: callbacks accept at most 1 parameter\n"
+                )
+                sys.stderr.flush()
+            except Exception:
+                pass
+            return
+        try:
+            self._execute_chunk(chunk, args)
+        except LuminaRuntimeError as error:
+            try:
+                sys.stderr.write(f"callback error in {widget.callback}: {error.message}\n")
+                sys.stderr.flush()
+            except Exception:
+                pass
+
+    def _gui_set_label(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        target = arguments[0]
+        text = arguments[1]
+        if text is None:
+            self._raise_runtime_error(frame, instruction, "GUI.setLabel text cannot be null")
+        if not isinstance(text, str):
+            self._raise_runtime_error(frame, instruction, "GUI.setLabel expects a string")
+        if isinstance(target, _GuiWindowObject):
+            label = target.widgets.get(1)
+            if label is None or label.kind != "Label":
+                label = self._gui_make_label(target, text, frame, instruction)
+            else:
+                try:
+                    label.widget.config(text=text)
+                except Exception as error:
+                    self._raise_runtime_error(
+                        frame, instruction, f"GUI.setLabel failed: {error}"
+                    )
+            return None
+        widget = self._gui_require_widget(target, "GUI.setLabel", frame, instruction)
+        if widget.kind != "Label":
+            self._raise_runtime_error(frame, instruction, "GUI.setLabel requires a label widget")
+        try:
+            widget.widget.config(text=text)
+        except Exception as error:
+            self._raise_runtime_error(frame, instruction, f"GUI.setLabel failed: {error}")
+        return None
+
+    def _gui_set_label_window(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.setLabel", frame, instruction)
+        text = arguments[1]
+        if text is None:
+            self._raise_runtime_error(frame, instruction, "GUI.setLabel text cannot be null")
+        if not isinstance(text, str):
+            self._raise_runtime_error(frame, instruction, "GUI.setLabel expects a string")
+        label = window.widgets.get(1)
+        if label is None or label.kind != "Label":
+            label = self._gui_make_label(window, text, frame, instruction)
+        else:
+            try:
+                label.widget.config(text=text)
+            except Exception as error:
+                self._raise_runtime_error(
+                    frame, instruction, f"GUI.setLabel failed: {error}"
+                )
+        return None
+
+    def _gui_make_label(
+        self, window: _GuiWindowObject, text: str, frame: _Frame, instruction: Instruction
+    ) -> _GuiWidgetObject:
+        root = self._gui_get_root(window, frame, instruction)
+        import tkinter as tklib
+
+        try:
+            widget = tklib.Label(root, text=text)
+            widget.place(x=20, y=20, width=360, height=40)
+        except Exception as error:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI label creation failed: {error}"
+            )
+        self._gui_counter += 1
+        widget_id = self._gui_counter
+        wrapper = _GuiWidgetObject(widget_id, "Label", widget, window)
+        window.widgets[widget_id] = wrapper
+        self.gui_widgets[widget_id] = wrapper
+        return wrapper
+
+    def _gui_add_button_named(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 3, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.addButton", frame, instruction)
+        text = arguments[1]
+        callback_name = arguments[2]
+        if text is None:
+            self._raise_runtime_error(frame, instruction, "GUI.addButton label cannot be null")
+        if not isinstance(text, str):
+            self._raise_runtime_error(frame, instruction, "GUI.addButton label expects a string")
+        if callback_name is None:
+            self._raise_runtime_error(frame, instruction, "GUI.addButton callback name cannot be null")
+        if not isinstance(callback_name, str):
+            self._raise_runtime_error(frame, instruction, "GUI.addButton callback expects a function name string")
+        if self.program is None or callback_name not in self.program.functions:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.addButton unknown function {callback_name!r}"
+            )
+        button = self._gui_add_button_raw(window, text, frame, instruction)
+        button.callback = callback_name
+        try:
+            button.widget.config(command=lambda: self._gui_invoke_callback(button))
+        except Exception as error:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.addButton bind failed: {error}"
+            )
+        return button
+
+    def _gui_add_button_raw(
+        self, window: _GuiWindowObject, text: str, frame: _Frame, instruction: Instruction
+    ) -> _GuiWidgetObject:
+        root = self._gui_get_root(window, frame, instruction)
+        import tkinter as tklib
+
+        try:
+            widget = tklib.Button(root, text=text)
+            widget.place(x=20, y=100, width=160, height=40)
+        except Exception as error:
+            self._raise_runtime_error(
+                frame, instruction, f"GUI.addButton failed: {error}"
+            )
+        self._gui_counter += 1
+        widget_id = self._gui_counter
+        wrapper = _GuiWidgetObject(widget_id, "Button", widget, window)
+        window.widgets[widget_id] = wrapper
+        self.gui_widgets[widget_id] = wrapper
+        return wrapper
+
+    def _gui_show(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.show", frame, instruction)
+        return self._gui_run_event_loop(arguments, frame, instruction)
+
+    def _gui_get_input(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        widget = self._gui_require_widget(arguments[0], "GUI.getInput", frame, instruction)
+        if widget.kind != "Input":
+            self._raise_runtime_error(frame, instruction, "GUI.getInput requires an input widget")
+        try:
+            return widget.widget.get()
+        except Exception as error:
+            self._raise_runtime_error(frame, instruction, f"GUI.getInput failed: {error}")
+
+    def _gui_process_events(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 2, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.processEvents", frame, instruction)
+        millis = self._expectIntArg(arguments[1], "GUI.processEvents", frame, instruction)
+        if millis < 0:
+            self._raise_runtime_error(frame, instruction, "GUI.processEvents expects a non-negative duration")
+        root = self._gui_get_root(window, frame, instruction)
+        try:
+            root.update()
+            if millis > 0:
+                root.update_idletasks()
+        except Exception as error:
+            self._raise_runtime_error(frame, instruction, f"GUI.processEvents failed: {error}")
+        return None
+
+    def _gui_run_event_loop(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.runEventLoop", frame, instruction)
+        root = self._gui_get_root(window, frame, instruction)
+        window._running = True
+        try:
+            root.mainloop()
+        except Exception as error:
+            self._raise_runtime_error(frame, instruction, f"GUI.runEventLoop failed: {error}")
+        finally:
+            window._running = False
+        return None
+
+    def _gui_close_window(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        window = self._gui_require_window(arguments[0], "GUI.closeWindow", frame, instruction)
+        root = self._gui_get_root(window, frame, instruction)
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        window.root = None
+        for widget in list(window.widgets.values()):
+            self.gui_widgets.pop(widget.widget_id, None)
+        self.gui_windows.pop(window.window_id, None)
+        return None
+
+    def _gui_close_widget(
+        self, arguments: list[object], frame: _Frame, instruction: Instruction
+    ) -> object:
+        self._expect_native_count(arguments, 1, frame, instruction)
+        widget = self._gui_require_widget(arguments[0], "GUI.closeWidget", frame, instruction)
+        try:
+            widget.widget.destroy()
+        except Exception:
+            pass
+        window = widget.window
+        if window is not None:
+            window.widgets.pop(widget.widget_id, None)
+        self.gui_widgets.pop(widget.widget_id, None)
+        return None
+
+    def _gui_dispose(self, value: object) -> None:
+        if isinstance(value, _GuiWindowObject):
+            if value.root is not None:
+                try:
+                    value.root.destroy()
+                except Exception:
+                    pass
+            value.root = None
+            self.gui_windows.pop(value.window_id, None)
+            for widget in list(value.widgets.values()):
+                self.gui_widgets.pop(widget.widget_id, None)
+        elif isinstance(value, _GuiWidgetObject):
+            try:
+                value.widget.destroy()
+            except Exception:
+                pass
+            window = value.window
+            if window is not None:
+                window.widgets.pop(value.widget_id, None)
+            self.gui_widgets.pop(value.widget_id, None)
 
     def _string_len(
         self, arguments: list[object], frame: _Frame, instruction: Instruction
@@ -2334,6 +3263,13 @@ class VirtualMachine:
             self._raise_runtime_error(frame, instruction, f"{name} expects a string")
         return value
 
+    def _expectIntArg(
+        self, value: object, name: str, frame: _Frame, instruction: Instruction
+    ) -> int:
+        if type(value) is not int:
+            self._raise_runtime_error(frame, instruction, f"{name} expects an int")
+        return value
+
     def _expect_native_count(
         self,
         arguments: list[object],
@@ -2592,6 +3528,10 @@ class VirtualMachine:
             return "[" + ", ".join(
                 self._display_value(item) for item in value.values
             ) + "]"
+        if isinstance(value, _GuiWindowObject):
+            return f"window#{value.window_id} ({value.title!r}, {len(value.widgets)} widget(s))"
+        if isinstance(value, _GuiWidgetObject):
+            return f"widget#{value.widget_id} ({value.kind})"
         if isinstance(value, _Object):
             fields = ", ".join(
                 f"{name}: {self._display_value(item)}"

@@ -1,0 +1,29 @@
+import env;
+import sys;
+import process;
+import term;
+import console;
+import color;
+
+fn main() -> void {
+    env.set("LUMINA_DEMO", "runtime");
+    string value = env.get("LUMINA_DEMO");
+    println("env value:", value);
+    println("missing:", env.get("LUMINA_ABSENT") == null);
+
+    println("platform:", sys.platform());
+    println("argv[0] set:", sys.argv()[0] != "");
+
+    int code = process.run("exit 0");
+    println("exit code:", code);
+
+    console.success("operation completed");
+    console.warning("something to note");
+    console.error("simulated failure");
+
+    println("color supported:", color.supportsColor());
+    println("styled:", color.green("OK"));
+
+    term.title("lumina demo");
+    println("done");
+}

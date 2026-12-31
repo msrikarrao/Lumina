@@ -1,0 +1,12 @@
+import random;
+
+fn main() -> void {
+    random.seed(42);
+    int die = random.intRange(1, 6);
+    println("rolled:", die);
+    println("float ok:", random.nextFloat() >= 0.0);
+    println("float ok2:", random.nextFloat() < 1.0);
+
+    int[] options = [10, 20, 30];
+    println("choice:", random.choice(options));
+}

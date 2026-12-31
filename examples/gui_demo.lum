@@ -1,0 +1,20 @@
+import GUI;
+import String;
+
+gui window = null;
+widget label = null;
+int greetCount = 0;
+
+fn on_greet(int id) -> void {
+    greetCount = greetCount + 1;
+    gui.setLabel(label, String.concat("Greeted ", String.concat(String.toString(greetCount), " time(s)")));
+}
+
+fn main() -> void {
+    window = GUI.createWindow("Lumina Demo", 420, 260);
+    label = GUI.addLabel(window, "Click the button:", 20, 20, 380, 40);
+    widget button = GUI.addButton(window, "Greet", 20, 100, 160, 40);
+    GUI.bindCallback(button, "on_greet");
+
+    GUI.runEventLoop(window);
+}
